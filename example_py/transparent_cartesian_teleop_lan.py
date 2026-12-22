@@ -95,7 +95,7 @@ class TeleoperationController:
             cmd = flexivtdk.AxisLock()
             cmd.lock_trans_axis = [False, False, False]
             cmd.lock_ori_axis = [False, False, False]
-            cmd.coord = flexivtdk.CoordType.TCP
+            cmd.coord = flexivtdk.AxisLockFrame.TCP
             log_warn(f"Failed to get initial axis lock state, using default: {e}")
             return cmd
     
@@ -103,21 +103,21 @@ class TeleoperationController:
         """Create a mapping of keyboard commands to their corresponding methods."""
         return {
             # Translation locks WORLD coord
-            'x': lambda: self._toggle_axis_lock(0, 'trans', flexivtdk.CoordType.WORLD),
-            'y': lambda: self._toggle_axis_lock(1, 'trans', flexivtdk.CoordType.WORLD),
-            'z': lambda: self._toggle_axis_lock(2, 'trans', flexivtdk.CoordType.WORLD),
+            'x': lambda: self._toggle_axis_lock(0, 'trans', flexivtdk.AxisLockFrame.WORLD),
+            'y': lambda: self._toggle_axis_lock(1, 'trans', flexivtdk.AxisLockFrame.WORLD),
+            'z': lambda: self._toggle_axis_lock(2, 'trans', flexivtdk.AxisLockFrame.WORLD),
             # Orientation locks WORLD coord
-            'q': lambda: self._toggle_axis_lock(0, 'ori', flexivtdk.CoordType.WORLD),
-            'w': lambda: self._toggle_axis_lock(1, 'ori', flexivtdk.CoordType.WORLD),
-            'e': lambda: self._toggle_axis_lock(2, 'ori', flexivtdk.CoordType.WORLD),
+            'q': lambda: self._toggle_axis_lock(0, 'ori', flexivtdk.AxisLockFrame.WORLD),
+            'w': lambda: self._toggle_axis_lock(1, 'ori', flexivtdk.AxisLockFrame.WORLD),
+            'e': lambda: self._toggle_axis_lock(2, 'ori', flexivtdk.AxisLockFrame.WORLD),
             # Translation locks TCP coord
-            'X': lambda: self._toggle_axis_lock(0, 'trans', flexivtdk.CoordType.TCP),
-            'Y': lambda: self._toggle_axis_lock(1, 'trans', flexivtdk.CoordType.TCP),
-            'Z': lambda: self._toggle_axis_lock(2, 'trans', flexivtdk.CoordType.TCP),
+            'X': lambda: self._toggle_axis_lock(0, 'trans', flexivtdk.AxisLockFrame.TCP),
+            'Y': lambda: self._toggle_axis_lock(1, 'trans', flexivtdk.AxisLockFrame.TCP),
+            'Z': lambda: self._toggle_axis_lock(2, 'trans', flexivtdk.AxisLockFrame.TCP),
             # Orientation locks TCP coord
-            'Q': lambda: self._toggle_axis_lock(0, 'ori', flexivtdk.CoordType.TCP),
-            'W': lambda: self._toggle_axis_lock(1, 'ori', flexivtdk.CoordType.TCP),
-            'E': lambda: self._toggle_axis_lock(2, 'ori', flexivtdk.CoordType.TCP),
+            'Q': lambda: self._toggle_axis_lock(0, 'ori', flexivtdk.AxisLockFrame.TCP),
+            'W': lambda: self._toggle_axis_lock(1, 'ori', flexivtdk.AxisLockFrame.TCP),
+            'E': lambda: self._toggle_axis_lock(2, 'ori', flexivtdk.AxisLockFrame.TCP),
             # Teleop engage/disengage
             'r': lambda: self._safe_engage(True),
             'R': lambda: self._safe_engage(False),
@@ -135,6 +135,10 @@ class TeleoperationController:
             'O': lambda: self._safe_set_follower_nullspace(kHomeJntPos),
             # Max contact wrench (follower)
             'p': lambda: self._safe_set_follower_max_contact_wrench(kDefaultMaxContactWrench),
+            # Repulsive force
+            'a': lambda: self._safe_set_repulsive_force([5.0, 0.0, 0.0]),
+            'A': lambda: self._safe_set_repulsive_force([-5.0, 0.0, 0.0]),
+            'C': lambda: self._safe_set_repulsive_force([0.0, 0.0, 0.0]),
             # Start/stop teleop
             'b': self._stop_teleop,
             'B': self._start_teleop,
@@ -173,6 +177,11 @@ class TeleoperationController:
   --- Max Contact Wrench ---
     p        : Set default remote max contact wrench
 
+  --- Repulsive Force ---
+    a        : Set repulsive force to {5, 0, 0}
+    A        : Set repulsive force to {-5, 0, 0}
+    C        : Clear force
+
   --- Start/Stop ---
     b        : Stop teleop
     B        : Start teleop
@@ -187,7 +196,7 @@ class TeleoperationController:
     Any other key to show this help menu
     """
     
-    def _toggle_axis_lock(self, axis_index: int, lock_type: str, coord_type: flexivtdk.CoordType):
+    def _toggle_axis_lock(self, axis_index: int, lock_type: str, coord_type: flexivtdk.AxisLockFrame):
         """Toggle axis lock for the specified axis and type."""
         try:
             if lock_type == 'trans':
@@ -206,7 +215,7 @@ class TeleoperationController:
         try:
             self.cmd.lock_ori_axis = [False, False, False]
             self.cmd.lock_trans_axis = [False, False, False]
-            self.cmd.coord = flexivtdk.CoordType.TCP
+            self.cmd.coord = flexivtdk.AxisLockFrame.TCP
             self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
             log_info("All axes unlocked")
         except Exception as e:
@@ -217,19 +226,16 @@ class TeleoperationController:
         try:
             self.cmd.lock_ori_axis = [True, True, True]
             self.cmd.lock_trans_axis = [True, True, True]
-            self.cmd.coord = flexivtdk.CoordType.TCP
+            self.cmd.coord = flexivtdk.AxisLockFrame.TCP
             self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
             log_info("All axes locked")
         except Exception as e:
             log_error(f"Failed to lock all axes: {e}")
     
     def _start_teleop(self):
-        """Initialize and start teleoperation."""
+        """Initialize and start teleoperation. Restart requires Init() then Start()."""
         try:
-            # Check if already initialized to avoid re-initialization
-            if not hasattr(self, '_initialized') or not self._initialized:
-                self.teleop.Init()
-                self._initialized = True
+            self.teleop.Init()
             self.teleop.Start()
             log_info("Teleop started")
         except Exception as e:
@@ -298,6 +304,14 @@ class TeleoperationController:
             log_info("Follower max contact wrench set")
         except Exception as e:
             log_error(f"Failed to set follower max contact wrench: {e}")
+
+    def _safe_set_repulsive_force(self, force: List[float]):
+        """Safely set the follower repulsive force in WORLD frame."""
+        try:
+            self.teleop.SetRepulsiveForce(self.index, kJointGroup, force, True)
+            log_info(f"Repulsive force set to {force}")
+        except Exception as e:
+            log_error(f"Failed to set repulsive force: {e}")
     
     def handle_command(self, user_input: str) -> bool:
         """Handle a single user command."""
@@ -320,7 +334,7 @@ class TeleoperationController:
 
 # read digital input and engage/disengage teleop accordingly
 def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopLAN):
-    while not g_stop_event.is_set():
+    while not g_stop_event.is_set() and not teleop.any_fault():
         try:
             # digital_inputs for LAN returns tuple (leader_inputs, follower_inputs)
             di_pair = teleop.digital_inputs(kIdx)
@@ -340,7 +354,7 @@ def console_task(teleop: flexivtdk.TransparentCartesianTeleopLAN):
     controller = TeleoperationController(teleop)
     print(controller._menu)
     
-    while not g_stop_event.is_set():
+    while not g_stop_event.is_set() and not teleop.any_fault():
         try:
             user_input = input("> ").strip()
         except (EOFError, KeyboardInterrupt):

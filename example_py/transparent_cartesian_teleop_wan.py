@@ -197,7 +197,7 @@ class WanTeleoperationController:
 
 
 def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopWAN):
-    while not g_stop_event.is_set():
+    while not g_stop_event.is_set() and not teleop.fault(kIdx):
         try:
             di_state = teleop.digital_inputs(kIdx)
             if di_state and len(di_state) > 0:
@@ -212,7 +212,7 @@ def console_task(teleop: flexivtdk.TransparentCartesianTeleopWAN):
     controller = WanTeleoperationController(teleop)
     print(controller._menu)
 
-    while not g_stop_event.is_set():
+    while not g_stop_event.is_set() and not teleop.fault(kIdx):
         try:
             user_input = input("> ").strip()
         except (EOFError, KeyboardInterrupt):
@@ -269,7 +269,9 @@ def main(argv: Optional[List[str]] = None):
         teleop = flexivtdk.TransparentCartesianTeleopWAN(robot_pairs, role, network_cfg)
 
         pair_sn = teleop.robot_pair_sn(kIdx)
-        log_info(f"role={teleop.role()} robot_pair_sn=({pair_sn[0]}, {pair_sn[1]})")
+        log_info(
+            "role={} robot_pair_sn=({}, {})".format(
+                flexivtdk.RoleTypeStr[int(teleop.role())], pair_sn[0], pair_sn[1]))
 
         teleop.Init()
         teleop.Start()
