@@ -7,19 +7,21 @@
 #pragma once
 
 #include <array>
+#include <map>
 #include <vector>
 #include <cstddef>
 #include <string>
 #include <mutex>
 #include <flexiv/rdk/data.hpp>
+#include "export.hpp"
 
 namespace flexiv {
 namespace tdk {
-/** Cartesian-space degrees of freedom */
-constexpr size_t kCartDoF = 6;
+/** Cartesian-space degrees of freedom. Same value as flexiv::rdk::kCartDoF. */
+using rdk::kCartDoF;
 
-/** Size of pose array (3 position + 4 quaternion) */
-constexpr size_t kPoseSize = 7;
+/** Size of pose array (3 position + 4 quaternion). Same value as flexiv::rdk::kPoseSize. */
+using rdk::kPoseSize;
 
 /** Number of digital IO ports. Same as flexiv::rdk::kIOPorts: 16 on the control box, then the M8
  * connector of each wrist (2 ports * maximum 2 wrists), then the pogo pin connector of each wrist
@@ -54,7 +56,7 @@ constexpr size_t kMaxRobotPairsNum = 2;
  * on the quality of the user network connection.
  *
  */
-struct NetworkCfgStd
+struct TDK_API NetworkCfgStd
 {
     /**
      * @param is_tcp_server True : the machine running this instance functions as the TCP
@@ -96,7 +98,7 @@ struct NetworkCfgStd
  * Extract the credential package delivered with your TDK Server deployment and set
  * [client_config_file] to the path of `client.conf` inside that package.
  */
-struct NetworkCfgPro
+struct TDK_API NetworkCfgPro
 {
     /**
      * @param client_config_file Path to `client.conf` from the TDK Server credential package.
@@ -108,23 +110,26 @@ struct NetworkCfgPro
  * @enum Role
  * @brief Roles of participants in transparent cartesian teleop
  */
-enum Role
+enum class Role
 {
-    UNKNOWN = 0,         ///> Unknown role.
-    LAN_TELEOP,          ///> Teleoperation in LAN.
-    WAN_TELEOP_LEADER,   ///> The leader robot operated by a human during teleoperation over WAN.
-    WAN_TELEOP_FOLLOWER, ///> The follower robot that interacts with the remote environment during
-                         /// teleoperation over WAN.
+    UNKNOWN = 0,         ///< Unknown role.
+    LAN_TELEOP,          ///< Teleoperation in LAN.
+    WAN_TELEOP_LEADER,   ///< The leader robot operated by a human during teleoperation over WAN.
+    WAN_TELEOP_FOLLOWER, ///< The follower robot that interacts with the remote environment during
+                         ///< teleoperation over WAN.
 };
 
-static const std::string RoleTypeStr[]
-    = {"UNKNOWN", "LAN_TELEOP", "WAN_TELEOP_LEADER", "WAN_TELEOP_FOLLOWER"};
+/**
+ * @brief Map Role enumerators to strings.
+ * @return Const reference to the Role-to-string lookup table.
+ */
+TDK_API const std::map<Role, std::string>& RoleNames();
 
 /**
  * @struct MotionControlCmds
  * @brief Motion control command struct for general device-robot teleop.
  */
-struct MotionControlCmds
+struct TDK_API MotionControlCmds
 {
 private:
     /**
@@ -159,7 +164,7 @@ private:
 
 public:
     /**
-     * @brief Tread-safe read function: copy data to output parameters.
+     * @brief Thread-safe read function: copy data to output parameters.
      * @param[out] out_pose Target TCP pose in world frame.
      * @param[out] out_velocity Target TCP velocity (linear and angular) in world frame.
      * @param[out] out_acceleration Target TCP acceleration (linear and angular) in world frame.
@@ -175,6 +180,11 @@ public:
 
     /**
      * @brief Thread-safe write function: copy the input parameters to member variables.
+     * @warning DeviceTeleopLAN streams these commands directly to the real-time controller,
+     * without trajectory planning or interpolation. Supply smooth, continuous commands and seed
+     * the first pose from the robot's current tcp_pose before Start(). Large pose jumps or an
+     * all-zero pose can cause unexpected motion or a protective fault.
+     * @note Velocity and acceleration may be left zero when feed-forward terms are unavailable.
      * @param in_pose Target TCP pose in world frame.
      * @param in_velocity Target TCP velocity (linear and angular) in world frame.
      * @param in_acceleration Target TCP acceleration (linear and angular) in world frame.
@@ -204,45 +214,53 @@ public:
 };
 
 /**
- * @enum CoordType
- * @brief Reference coordinate that the axis to be locked used by transparent cartesian teleop
+ * @enum AxisLockFrame
+ * @brief Reference coordinate of an axis lock used by transparent cartesian teleop.
+ * Named so it does not clash with flexiv::rdk::CoordType.
  */
-enum CoordType
+enum class AxisLockFrame
 {
-    COORD_UNKNOWN = 0, ///> Unknown coordinate
-    COORD_TCP,         ///> TCP coordinate of local robot
-    COORD_WORLD        ///> WORLD coordinate of local robot
+    COORD_UNKNOWN = 0, ///< Unknown coordinate
+    COORD_TCP,         ///< TCP coordinate of local robot
+    COORD_WORLD        ///< WORLD coordinate of local robot
 };
 
-static const std::string CoordTypeStr[] = {"UNKNOWN", "TCP", "WORLD"};
+/**
+ * @brief Map AxisLockFrame enumerators to the strings accepted by GetCoordType().
+ * @return Const reference to the AxisLockFrame-to-string lookup table.
+ */
+TDK_API const std::map<AxisLockFrame, std::string>& AxisLockFrameNames();
 
 /**
  * @brief Get the coordinate type of axis locking status used by transparent cartesian teleop
- * @param[in] str string name of the coordinate
- * @return CoordType
+ * @param[in] str string name of the coordinate, one of "UNKNOWN", "TCP", "WORLD"
+ * @return AxisLockFrame
  */
-static inline CoordType GetCoordType(const std::string& str)
+inline AxisLockFrame GetCoordType(const std::string& str)
 {
-    for (size_t i = 0; i < COORD_WORLD - COORD_UNKNOWN + 1; i++) {
-        if (str == CoordTypeStr[i]) {
-            return static_cast<CoordType>(i);
+    for (const auto& entry : AxisLockFrameNames()) {
+        if (entry.second == str) {
+            return entry.first;
         }
     }
-    return COORD_UNKNOWN;
+    return AxisLockFrame::COORD_UNKNOWN;
 }
+
+/** @deprecated Use AxisLockFrame. */
+using CoordType [[deprecated("Use AxisLockFrame")]] = AxisLockFrame;
 
 /**
  * @struct AxisLock
  * @brief Data for locking axis, including reference frame and axis to be locked for transparent
- * cartesian teleop. Coordinate type options are: "COORD_TCP" for TCP frame and "COORD_WORLD" for
- * WORLD frame.
+ * cartesian teleop. Coordinate type options are: COORD_TCP ("TCP") for TCP frame and COORD_WORLD
+ * ("WORLD") for WORLD frame.
  */
-struct AxisLock
+struct TDK_API AxisLock
 {
     /**
      * @brief Reference coordinate that the axis to be locked
      */
-    CoordType coord = CoordType::COORD_UNKNOWN;
+    AxisLockFrame coord = AxisLockFrame::COORD_UNKNOWN;
 
     /**
      * @brief Translation axis lock, the corresponding axis order is \f$ [X, Y, Z] \f$. True
@@ -279,7 +297,8 @@ enum class TeleopIssueCode
     JOINT_LIMIT,           ///< A joint is near its position limit.
     SINGULARITY,           ///< Arm is near a kinematic singularity.
     HIGH_JOINT_VELOCITY,   ///< Joint velocity is close to the safety limit.
-    HIGH_LATENCY,          ///< Network latency exceeded the configured threshold; teleop is force-disengaged.
+    HIGH_LATENCY,          ///< Network latency exceeded the configured threshold; teleop is
+                           ///< force-disengaged.
     NETWORK_DISCONNECTED,  ///< Connection to the peer is not established.
     CLOCK_MISMATCH,        ///< Clocks disagree (negative latency); teleop is force-disengaged.
     ROBOT_FAULT,           ///< Robot is in fault state.
@@ -287,9 +306,11 @@ enum class TeleopIssueCode
     CONTROL_MODE_MISMATCH, ///< Robot left real-time Cartesian motion-force mode.
 };
 
-static const std::string TeleopIssueCodeStr[] = {"NONE", "JOINT_LIMIT", "SINGULARITY",
-    "HIGH_JOINT_VELOCITY", "HIGH_LATENCY", "NETWORK_DISCONNECTED", "CLOCK_MISMATCH", "ROBOT_FAULT",
-    "ROBOT_NOT_OPERATIONAL", "CONTROL_MODE_MISMATCH"};
+/**
+ * @brief Map TeleopIssueCode enumerators to strings.
+ * @return Const reference to the TeleopIssueCode-to-string lookup table.
+ */
+TDK_API const std::map<TeleopIssueCode, std::string>& TeleopIssueCodeNames();
 
 /**
  * @enum TeleopIssueLevel
@@ -302,7 +323,11 @@ enum class TeleopIssueLevel
     ERROR,    ///< Teleop was disengaged, stopped, or the robot needs recovery.
 };
 
-static const std::string TeleopIssueLevelStr[] = {"INFO", "WARNING", "ERROR"};
+/**
+ * @brief Map TeleopIssueLevel enumerators to strings.
+ * @return Const reference to the TeleopIssueLevel-to-string lookup table.
+ */
+TDK_API const std::map<TeleopIssueLevel, std::string>& TeleopIssueLevelNames();
 
 /**
  * @enum TeleopIssueSide
@@ -316,7 +341,11 @@ enum class TeleopIssueSide
     NETWORK,  ///< Link between the two sides, not a specific robot.
 };
 
-static const std::string TeleopIssueSideStr[] = {"NONE", "LEADER", "FOLLOWER", "NETWORK"};
+/**
+ * @brief Map TeleopIssueSide enumerators to strings.
+ * @return Const reference to the TeleopIssueSide-to-string lookup table.
+ */
+TDK_API const std::map<TeleopIssueSide, std::string>& TeleopIssueSideNames();
 
 /**
  * @struct TeleopIssue
@@ -325,7 +354,7 @@ static const std::string TeleopIssueSideStr[] = {"NONE", "LEADER", "FOLLOWER", "
  * Typical host usage: show [title] as a banner, [description] as the explanation, and
  * [suggestion] as the next action. Use [code] if the UI needs a localized string table.
  */
-struct TeleopIssue
+struct TDK_API TeleopIssue
 {
     /** Machine-readable reason. */
     TeleopIssueCode code = TeleopIssueCode::NONE;
@@ -380,17 +409,25 @@ struct TeleopIssue
  * issue, or the last significant event if nothing is active. [issues] lists every
  * condition that is active right now.
  */
-struct TeleopStatus
+struct TDK_API TeleopStatus
 {
+    /** True if Init() or InitWithIdx() has completed for this robot pair. */
     bool initialized = false;
+
+    /** True if the teleoperation control loop has been started. */
     bool started = false;
+
     /**
      * False if the operator has not engaged, or if the controller force-disengaged
      * (high latency, disconnect, or clock mismatch). Check [issues] / [primary]
      * for CLOCK_MISMATCH when [latency_ms] is negative.
      */
     bool engaged = false;
+
+    /** True if the teleoperation control loop is not running. Always the inverse of [started]. */
     bool stopped = true;
+
+    /** LAN: true if either robot in the pair is in fault state. WAN: true if the local robot is. */
     bool fault = false;
 
     /** True if the robot currently holds pose to avoid a limit or singularity. */

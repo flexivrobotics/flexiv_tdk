@@ -16,8 +16,6 @@
 namespace flexiv {
 namespace tdk {
 
-using namespace rdk;
-
 /**
  * @brief Remote gripper control interface for the TransparentCartesianTeleopWAN teleoperation
  * scenario. When the follower robot has a gripper installed and configured, the operator
@@ -30,15 +28,12 @@ using namespace rdk;
  * @note Motion commands (Move/Grasp/Stop) are published from leader to follower; lifecycle commands
  * (Enable/Disable/Init) are issued from leader to follower via RPC with explicit acknowledgment;
  * gripper states and params are published from follower to leader.
- * @warning Per RDK design, a robot's grippers must be managed by exactly one rdk::Gripper
- * instance: every instance keeps its own enabled-gripper map (starting empty on construction) and
- * pushes the complete map to the robot server on each Enable/Disable, overwriting the previous
- * one. This interface owns the only rdk::Gripper instance of the follower robot; do NOT create
- * other rdk::Gripper instances or enable/disable grippers through other tools (e.g. Elements) on
- * the follower robot while this interface is in use. A persistent desync is detected and healed
- * automatically by re-pushing the enabled-gripper map.
+ * @warning On the follower robot, enable and disable the gripper only through this interface.
+ * Using another program at the same time can leave the two sides out of step. A lasting mismatch
+ * is repaired automatically, except while a move or grasp is in progress. Repair backs off and
+ * stops after a few attempts.
  */
-class GripperRemoteControl
+class TDK_API GripperRemoteControl
 {
 public:
     /**
@@ -83,7 +78,7 @@ public:
      * @return Latest gripper states: width [m], force [N] (positive: opening force, negative:
      * closing force), is_moving.
      */
-    GripperStates states(unsigned int idx, JointGroup group);
+    rdk::GripperStates states(unsigned int idx, rdk::JointGroup group);
 
     /**
      * @brief [Blocking on leader side] Latest params of the gripper used by the specified joint
@@ -96,7 +91,7 @@ public:
      * @return Latest gripper params: min/max width [m], min/max velocity [m/s], min/max force
      * [N]. Note: on the leader side the [name] field is empty.
      */
-    GripperParams params(unsigned int idx, JointGroup group);
+    rdk::GripperParams params(unsigned int idx, rdk::JointGroup group);
 
     //=================================== LEADER-ONLY LIFECYCLE ===================================
     /**
@@ -115,7 +110,7 @@ public:
      * @note This function blocks until the follower acknowledges the command or the RPC times
      * out.
      */
-    void Enable(unsigned int idx, JointGroup group, const std::string& gripper_name);
+    void Enable(unsigned int idx, rdk::JointGroup group, const std::string& gripper_name);
 
     /**
      * @brief [Blocking] Remotely disable the gripper currently used by the specified joint group
@@ -129,7 +124,7 @@ public:
      * @note This function blocks until the follower acknowledges the command or the RPC times
      * out.
      */
-    void Disable(unsigned int idx, JointGroup group);
+    void Disable(unsigned int idx, rdk::JointGroup group);
 
     /**
      * @brief [Blocking] Remotely trigger the initialization of the enabled gripper used by the
@@ -144,27 +139,27 @@ public:
      * @note This function blocks until the follower acknowledges the command or the RPC times
      * out. The follower does not wait for the initialization sequence to finish.
      */
-    void Init(unsigned int idx, JointGroup group);
+    void Init(unsigned int idx, rdk::JointGroup group);
 
     //================================== FOLLOWER-ONLY LIFECYCLE ==================================
     /**
      * @brief [Blocking] Locally enable the named gripper on the follower robot, so that it
      * becomes remotely controllable without waiting for the leader's Enable RPC. Typically
-     * called once at follower startup. Idempotent: if a gripper is already enabled for the
-     * specified joint group, this call is a no-op.
+     * called once at follower startup. If the same gripper is already enabled for the joint
+     * group, this call is a no-op. A different name for that group is rejected.
      * @param[in] idx Index of the robot pair.
      * @param[in] group Joint group that uses this gripper. Only existing single-arm joint groups
      * like ARM_1 and ARM_2 are accepted.
      * @param[in] gripper_name Name of the gripper to enable, as configured in Elements -> Device
      * on the follower robot.
-     * @throw std::invalid_argument if [idx] is outside the valid range or [gripper_name] is
-     * empty.
+     * @throw std::invalid_argument if [idx] is outside the valid range, [gripper_name] is empty,
+     * or another gripper is already enabled for [group].
      * @throw std::logic_error if this instance is not initialized as follower robot.
      * @throw std::runtime_error if the follower robot cannot be brought to operational state or
      * failed to enable the gripper.
      * @note The follower robot will be servoed on first if not yet operational.
      */
-    void EnableLocal(unsigned int idx, JointGroup group, const std::string& gripper_name);
+    void EnableLocal(unsigned int idx, rdk::JointGroup group, const std::string& gripper_name);
 
     //==================================== LEADER-ONLY CONTROL ====================================
     /**
@@ -173,12 +168,12 @@ public:
      * on a reliable topic.
      * @param[in] idx Index of the robot pair.
      * @param[in] group Joint group whose gripper to send this command to.
-     * @param[in] width Target opening width. Valid range: [GripperParams::min_width,
-     * GripperParams::max_width]. Unit: \f$ [m] \f$.
+     * @param[in] width Target opening width. Valid range: [rdk::GripperParams::min_width,
+     * rdk::GripperParams::max_width]. Unit: \f$ [m] \f$.
      * @param[in] velocity Closing/opening velocity, cannot be 0. Valid range:
-     * [GripperParams::min_vel, GripperParams::max_vel]. Unit: \f$ [m/s] \f$.
+     * [rdk::GripperParams::min_vel, rdk::GripperParams::max_vel]. Unit: \f$ [m/s] \f$.
      * @param[in] force_limit Maximum contact force during movement. Valid range:
-     * [GripperParams::min_force, GripperParams::max_force]. Unit: \f$ [N] \f$.
+     * [rdk::GripperParams::min_force, rdk::GripperParams::max_force]. Unit: \f$ [N] \f$.
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if this instance is not initialized as leader robot.
      * @throw std::runtime_error if failed to publish the command to the WAN topic.
@@ -186,7 +181,7 @@ public:
      * params. Use params() to query the valid ranges beforehand.
      */
     void Move(
-        unsigned int idx, JointGroup group, double width, double velocity, double force_limit);
+        unsigned int idx, rdk::JointGroup group, double width, double velocity, double force_limit);
 
     /**
      * @brief [Non-blocking] Remotely command the follower's gripper used by the specified joint
@@ -195,13 +190,13 @@ public:
      * @param[in] idx Index of the robot pair.
      * @param[in] group Joint group whose gripper to send this command to.
      * @param[in] force Target gripping force. Positive: closing force, negative: opening force.
-     * Valid range: [GripperParams::min_force, GripperParams::max_force]. Unit: \f$ [N] \f$.
+     * Valid range: [rdk::GripperParams::min_force, rdk::GripperParams::max_force]. Unit: \f$ [N] \f$.
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if this instance is not initialized as leader robot.
      * @throw std::runtime_error if failed to publish the command to the WAN topic.
-     * @warning Note the sign convention of [force] is opposite to that of GripperStates::force.
+     * @warning Note the sign convention of [force] is opposite to that of rdk::GripperStates::force.
      */
-    void Grasp(unsigned int idx, JointGroup group, double force);
+    void Grasp(unsigned int idx, rdk::JointGroup group, double force);
 
     /**
      * @brief [Non-blocking] Remotely stop and hold the follower's gripper used by the specified
@@ -212,7 +207,7 @@ public:
      * @throw std::logic_error if this instance is not initialized as leader robot.
      * @throw std::runtime_error if failed to publish the command to the WAN topic.
      */
-    void Stop(unsigned int idx, JointGroup group);
+    void Stop(unsigned int idx, rdk::JointGroup group);
 
     //======================================= SYSTEM CONTROL ======================================
     /**
@@ -222,10 +217,10 @@ public:
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return Pointer to rdk::Robot instance.
      */
-    std::shared_ptr<Robot> instance(unsigned int idx) const;
+    std::shared_ptr<rdk::Robot> instance(unsigned int idx) const;
 
 private:
-    class Impl;
+    class TDK_HIDDEN Impl;
     std::unique_ptr<Impl> pimpl_;
 };
 
