@@ -83,7 +83,7 @@ void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
         return;
     }
     const auto& issue = status.primary;
-    LogWarn(std::string("[") + flexiv::tdk::TeleopIssueLevelStr[static_cast<size_t>(issue.level)]
+    LogWarn(std::string("[") + flexiv::tdk::TeleopIssueLevelNames().at(issue.level)
             + "] " + issue.title + " | " + issue.description + " | " + issue.suggestion);
     for (const auto& extra : status.issues) {
         if (extra.code == issue.code && extra.side == issue.side
@@ -91,7 +91,7 @@ void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
             continue;
         }
         LogWarn(std::string("  also: [")
-                + flexiv::tdk::TeleopIssueCodeStr[static_cast<size_t>(extra.code)] + "] "
+                + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
                 + extra.title);
     }
 }
@@ -322,7 +322,7 @@ int main(int argc, char* argv[])
         flexiv::tdk::TransparentCartesianTeleopWAN tctw(robot_sn_pairs, g_role, network_cfg);
 
         const auto pair_sn = tctw.robot_pair_sn(kIdx);
-        LogInfo(std::string("role=") + flexiv::tdk::RoleTypeStr[static_cast<size_t>(tctw.role())]
+        LogInfo(std::string("role=") + flexiv::tdk::RoleNames().at(tctw.role())
                 + " robot_pair_sn=(" + pair_sn.first + ", " + pair_sn.second + ")");
 
         tctw.Init();

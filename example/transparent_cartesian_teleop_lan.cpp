@@ -77,7 +77,7 @@ void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
     }
     const auto& issue = status.primary;
     LogWarn(std::string("[")
-            + flexiv::tdk::TeleopIssueLevelStr[static_cast<size_t>(issue.level)] + "] "
+            + flexiv::tdk::TeleopIssueLevelNames().at(issue.level) + "] "
             + issue.title + " | " + issue.description + " | " + issue.suggestion);
     for (const auto& extra : status.issues) {
         if (extra.code == issue.code && extra.side == issue.side
@@ -85,7 +85,7 @@ void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
             continue;
         }
         LogWarn(std::string("  also: [")
-                + flexiv::tdk::TeleopIssueCodeStr[static_cast<size_t>(extra.code)] + "] "
+                + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
                 + extra.title);
     }
 }
@@ -202,63 +202,63 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
             switch (userInput[0]) {
                 case 'x':
                     cmd.lock_trans_axis[0] = !cmd.lock_trans_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'y':
                     cmd.lock_trans_axis[1] = !cmd.lock_trans_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'z':
                     cmd.lock_trans_axis[2] = !cmd.lock_trans_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'q':
                     cmd.lock_ori_axis[0] = !cmd.lock_ori_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'w':
                     cmd.lock_ori_axis[1] = !cmd.lock_ori_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'e':
                     cmd.lock_ori_axis[2] = !cmd.lock_ori_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_WORLD;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
 
                 case 'X':
                     cmd.lock_trans_axis[0] = !cmd.lock_trans_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'Y':
                     cmd.lock_trans_axis[1] = !cmd.lock_trans_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'Z':
                     cmd.lock_trans_axis[2] = !cmd.lock_trans_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'Q':
                     cmd.lock_ori_axis[0] = !cmd.lock_ori_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'W':
                     cmd.lock_ori_axis[1] = !cmd.lock_ori_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'E':
                     cmd.lock_ori_axis[2] = !cmd.lock_ori_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
 
@@ -279,13 +279,13 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
                 case 'u':
                     cmd.lock_ori_axis = {false, false, false};
                     cmd.lock_trans_axis = {false, false, false};
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'U':
                     cmd.lock_ori_axis = {true, true, true};
                     cmd.lock_trans_axis = {true, true, true};
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
+                    cmd.coord = flexiv::tdk::AxisLockFrame::COORD_TCP;
                     teleop.SetAxisLockCmd(kIdx, kJointGroup, cmd);
                     break;
                 case 'i':
