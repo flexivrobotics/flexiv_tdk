@@ -53,6 +53,8 @@ Full license texts:
 - `licenses/spdlog.LICENSE`
 - `licenses/fmt.LICENSE`
 - `licenses/zenoh.LICENSE` (Apache-2.0 as elected by Flexiv)
+- `licenses/zenoh-c-rust-deps.linux.md`
+- `licenses/rust-std.COPYRIGHT-library.html`
 
 zenoh-c is the official Eclipse C binding and may statically include
 Rust crates and cryptographic support libraries that Zenoh 1.9.0
