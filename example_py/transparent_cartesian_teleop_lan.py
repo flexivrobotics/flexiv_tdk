@@ -7,7 +7,9 @@ Example usage of Transparent Cartesian teleoperation under Local Area Network,
 controlling a follower robot using a leader robot with transparent force feedback.
 Supports both keyboard and digital input engage/disengage signal reading,
 with various axes lock modes, force scaling, max contact wrench setting,
-and teleop status query, etc.
+and teleop status query, etc. Works with single-arm robots and with dual-arm /
+multi-arm robots such as Enlight-LL and MICO by applying each command to every
+single-arm joint group.
 
 This program is provided only as an example. Users must adapt it to their own application
 requirements, safety procedures, and software architecture before deployment.
@@ -25,7 +27,6 @@ import math
 from typing import List, Optional, Dict, Callable
 
 # pip install flexivtdk (installs the matching flexivrdk dependency)
-import flexivrdk
 import flexivtdk
 
 
@@ -38,7 +39,10 @@ kPreferredJntPos = _deg2rad_list([60, -60, -85, 115, 70, 0, 0])
 kHomeJntPos = _deg2rad_list([0, -40, 0, 90, 0, 40, 0])
 kDefaultMaxContactWrench = [25.0, 25.0, 25.0, 40.0, 40.0, 40.0]
 kIdx = 0
-kJointGroup = flexivrdk.JointGroup.ARM_1
+
+# Single-arm joint groups discovered from the connected robots
+g_joint_groups = []
+g_joint_group_names = {}
 
 # Mutable process state
 g_stop_event = threading.Event()
@@ -55,19 +59,36 @@ def log_error(msg):
     print(f"[error] {msg}", file=sys.stderr)
 
 
-def print_teleop_status(status):
+def joint_group_name(group):
+    return g_joint_group_names.get(group, str(group))
+
+
+def discover_joint_groups(robot):
+    """Discover every single-arm joint group on the connected robot."""
+    global g_joint_groups, g_joint_group_names
+    single_arm_groups = robot.info().single_arm_groups
+    if not single_arm_groups:
+        raise RuntimeError("No single-arm joint group found on the connected robot")
+    g_joint_groups = list(single_arm_groups.keys())
+    g_joint_group_names = dict(single_arm_groups)
+    for name in g_joint_group_names.values():
+        log_info("Joint group [{}] will be used for teleoperation".format(name))
+
+
+def print_teleop_status(group, status):
     """Print a TeleopStatus snapshot from GetTeleopStatus()."""
+    name = joint_group_name(group)
     log_info(
-        "Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
+        "[{}] Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
         "motion_restricted={}".format(
-            status.initialized, status.started, status.engaged, status.stopped,
+            name, status.initialized, status.started, status.engaged, status.stopped,
             status.fault, status.motion_restricted))
     if status.primary.code == flexivtdk.TeleopIssueCode.NONE:
-        log_info("No teleop restriction. Safe to continue.")
+        log_info("[{}] No teleop restriction. Safe to continue.".format(name))
         return
     issue = status.primary
     level = flexivtdk.TeleopIssueLevelStr[int(issue.level)]
-    log_warn(f"[{level}] {issue.title} | {issue.description} | {issue.suggestion}")
+    log_warn(f"[{name}] [{level}] {issue.title} | {issue.description} | {issue.suggestion}")
     for extra in status.issues:
         if (extra.code == issue.code and extra.side == issue.side
                 and extra.joint_index == issue.joint_index):
@@ -82,22 +103,30 @@ class TeleoperationController:
     def __init__(self, teleop: flexivtdk.TransparentCartesianTeleopLAN):
         self.teleop = teleop
         self.index = kIdx
-        self.cmd = self._get_initial_axis_lock_cmd()
+        self.cmds = self._get_initial_axis_lock_cmds()
         self._command_map = self._create_command_map()
         self._menu = self._create_menu()
     
-    def _get_initial_axis_lock_cmd(self):
-        """Initialize axis lock command object."""
-        try:
-            return self.teleop.GetAxisLockState(self.index, kJointGroup)
-        except Exception as e:
-            # Fallback if GetAxisLockState overload returns differently
-            cmd = flexivtdk.AxisLock()
-            cmd.lock_trans_axis = [False, False, False]
-            cmd.lock_ori_axis = [False, False, False]
-            cmd.coord = flexivtdk.AxisLockFrame.TCP
-            log_warn(f"Failed to get initial axis lock state, using default: {e}")
-            return cmd
+    def _default_axis_lock_cmd(self):
+        cmd = flexivtdk.AxisLock()
+        cmd.lock_trans_axis = [False, False, False]
+        cmd.lock_ori_axis = [False, False, False]
+        cmd.coord = flexivtdk.AxisLockFrame.TCP
+        return cmd
+
+    def _get_initial_axis_lock_cmds(self):
+        """Initialize axis lock command objects for every joint group."""
+        cmds = {}
+        for group in g_joint_groups:
+            try:
+                cmds[group] = self.teleop.GetAxisLockState(self.index, group)
+            except Exception as e:
+                # Fallback if GetAxisLockState overload returns differently
+                cmds[group] = self._default_axis_lock_cmd()
+                log_warn(
+                    "Failed to get initial axis lock state for [{}], using default: {}".format(
+                        joint_group_name(group), e))
+        return cmds
     
     def _create_command_map(self) -> Dict[str, Callable]:
         """Create a mapping of keyboard commands to their corresponding methods."""
@@ -199,22 +228,25 @@ class TeleoperationController:
     def _toggle_axis_lock(self, axis_index: int, lock_type: str, coord_type: flexivtdk.AxisLockFrame):
         """Toggle axis lock for the specified axis and type."""
         try:
-            # Copy the flag list, flip one axis, then assign the whole list back so
-            # the change is stored on the AxisLock object.
-            if lock_type == 'trans':
-                lock_axis = list(self.cmd.lock_trans_axis)
-                lock_axis[axis_index] = not lock_axis[axis_index]
-                self.cmd.lock_trans_axis = lock_axis
-            elif lock_type == 'ori':
-                lock_axis = list(self.cmd.lock_ori_axis)
-                lock_axis[axis_index] = not lock_axis[axis_index]
-                self.cmd.lock_ori_axis = lock_axis
-            else:
-                raise ValueError(f"Unknown axis lock type: {lock_type}")
+            locked = None
+            for group in g_joint_groups:
+                cmd = self.cmds[group]
+                # Copy the flag list, flip one axis, then assign the whole list back so
+                # the change is stored on the AxisLock object.
+                if lock_type == 'trans':
+                    lock_axis = list(cmd.lock_trans_axis)
+                    lock_axis[axis_index] = not lock_axis[axis_index]
+                    cmd.lock_trans_axis = lock_axis
+                elif lock_type == 'ori':
+                    lock_axis = list(cmd.lock_ori_axis)
+                    lock_axis[axis_index] = not lock_axis[axis_index]
+                    cmd.lock_ori_axis = lock_axis
+                else:
+                    raise ValueError(f"Unknown axis lock type: {lock_type}")
 
-            locked = lock_axis[axis_index]
-            self.cmd.coord = coord_type
-            self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
+                locked = lock_axis[axis_index]
+                cmd.coord = coord_type
+                self.teleop.SetAxisLockCmd(self.index, group, cmd)
             log_info(
                 f"Axis lock toggled: {lock_type}[{axis_index}] = {locked}, "
                 f"coord = {coord_type}")
@@ -224,10 +256,12 @@ class TeleoperationController:
     def _unlock_all_axes(self):
         """Unlock all axes in TCP coordinate system."""
         try:
-            self.cmd.lock_ori_axis = [False, False, False]
-            self.cmd.lock_trans_axis = [False, False, False]
-            self.cmd.coord = flexivtdk.AxisLockFrame.TCP
-            self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
+            for group in g_joint_groups:
+                cmd = self.cmds[group]
+                cmd.lock_ori_axis = [False, False, False]
+                cmd.lock_trans_axis = [False, False, False]
+                cmd.coord = flexivtdk.AxisLockFrame.TCP
+                self.teleop.SetAxisLockCmd(self.index, group, cmd)
             log_info("All axes unlocked")
         except Exception as e:
             log_error(f"Failed to unlock all axes: {e}")
@@ -235,10 +269,12 @@ class TeleoperationController:
     def _lock_all_axes(self):
         """Lock all axes in TCP coordinate system."""
         try:
-            self.cmd.lock_ori_axis = [True, True, True]
-            self.cmd.lock_trans_axis = [True, True, True]
-            self.cmd.coord = flexivtdk.AxisLockFrame.TCP
-            self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
+            for group in g_joint_groups:
+                cmd = self.cmds[group]
+                cmd.lock_ori_axis = [True, True, True]
+                cmd.lock_trans_axis = [True, True, True]
+                cmd.coord = flexivtdk.AxisLockFrame.TCP
+                self.teleop.SetAxisLockCmd(self.index, group, cmd)
             log_info("All axes locked")
         except Exception as e:
             log_error(f"Failed to lock all axes: {e}")
@@ -272,14 +308,16 @@ class TeleoperationController:
     def _print_teleop_status(self):
         """Print GetTeleopStatus snapshot and the primary issue if any."""
         try:
-            print_teleop_status(self.teleop.GetTeleopStatus(self.index, kJointGroup))
+            for group in g_joint_groups:
+                print_teleop_status(group, self.teleop.GetTeleopStatus(self.index, group))
         except Exception as e:
             log_error(f"Failed to get teleop status: {e}")
     
     def _safe_engage(self, engage: bool):
         """Safely engage or disengage teleop with error handling."""
         try:
-            self.teleop.Engage(self.index, kJointGroup, engage)
+            for group in g_joint_groups:
+                self.teleop.Engage(self.index, group, engage)
             log_info(f"Teleop {'engaged' if engage else 'disengaged'}")
         except Exception as e:
             log_error(f"Failed to {'engage' if engage else 'disengage'} teleop: {e}")
@@ -287,7 +325,8 @@ class TeleoperationController:
     def _safe_set_wrench_feedback_scaling(self, factor: float):
         """Safely set wrench feedback scaling with error handling."""
         try:
-            self.teleop.SetWrenchFeedbackScalingFactor(self.index, kJointGroup, factor)
+            for group in g_joint_groups:
+                self.teleop.SetWrenchFeedbackScalingFactor(self.index, group, factor)
             log_info(f"Wrench feedback scaling factor set to {factor}")
         except Exception as e:
             log_error(f"Failed to set wrench feedback scaling: {e}")
@@ -295,7 +334,8 @@ class TeleoperationController:
     def _safe_set_leader_nullspace(self, posture: List[float]):
         """Safely set leader nullspace posture with error handling."""
         try:
-            self.teleop.SetLeaderNullSpacePosture(self.index, kJointGroup, posture)
+            for group in g_joint_groups:
+                self.teleop.SetLeaderNullSpacePosture(self.index, group, posture)
             log_info("Leader nullspace posture set")
         except Exception as e:
             log_error(f"Failed to set leader nullspace posture: {e}")
@@ -303,7 +343,8 @@ class TeleoperationController:
     def _safe_set_follower_nullspace(self, posture: List[float]):
         """Safely set follower nullspace posture with error handling."""
         try:
-            self.teleop.SetFollowerNullSpacePosture(self.index, kJointGroup, posture)
+            for group in g_joint_groups:
+                self.teleop.SetFollowerNullSpacePosture(self.index, group, posture)
             log_info("Follower nullspace posture set")
         except Exception as e:
             log_error(f"Failed to set follower nullspace posture: {e}")
@@ -311,7 +352,8 @@ class TeleoperationController:
     def _safe_set_follower_max_contact_wrench(self, wrench: List[float]):
         """Safely set follower max contact wrench with error handling."""
         try:
-            self.teleop.SetFollowerMaxContactWrench(self.index, kJointGroup, wrench)
+            for group in g_joint_groups:
+                self.teleop.SetFollowerMaxContactWrench(self.index, group, wrench)
             log_info("Follower max contact wrench set")
         except Exception as e:
             log_error(f"Failed to set follower max contact wrench: {e}")
@@ -319,7 +361,8 @@ class TeleoperationController:
     def _safe_set_repulsive_force(self, force: List[float]):
         """Safely set the follower repulsive force in WORLD frame."""
         try:
-            self.teleop.SetRepulsiveForce(self.index, kJointGroup, force, True)
+            for group in g_joint_groups:
+                self.teleop.SetRepulsiveForce(self.index, group, force, True)
             log_info(f"Repulsive force set to {force}")
         except Exception as e:
             log_error(f"Failed to set repulsive force: {e}")
@@ -353,7 +396,8 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopLAN):
             # use leader's first DI port as engage/disengage signal
             if leader_di and len(leader_di) > 0:
                 engage_state = bool(leader_di[0])
-                teleop.Engage(kIdx, kJointGroup, engage_state)
+                for group in g_joint_groups:
+                    teleop.Engage(kIdx, group, engage_state)
         except Exception as e:
             log_error(f"Exception in ReadDigitalInputTask: {e}")
         time.sleep(0.01)
@@ -405,6 +449,12 @@ def main(argv: Optional[List[str]] = None):
         # ==========================================================================================
         # Instantiate teleop interface
         teleop = flexivtdk.TransparentCartesianTeleopLAN(robot_pairs)
+
+        # Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        # expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        leader_robot, _ = teleop.instances(kIdx)
+        discover_joint_groups(leader_robot)
+
         teleop.Init()
         teleop.Start()
         log_info("Teleop started.")
@@ -457,6 +507,3 @@ def main(argv: Optional[List[str]] = None):
 
 if __name__ == "__main__":
     main()
-
-
-

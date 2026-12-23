@@ -7,7 +7,9 @@ Example usage of Transparent Cartesian teleoperation over WAN (TDK Professional 
 TDK Server credential). Controls a follower robot from a leader robot with transparent
 force feedback. Supports keyboard and digital input engage/disengage, message latency
 query, teleop status query, and optional GripperRemoteControl when a follower gripper
-device name is provided.
+device name is provided. Works with single-arm robots and with dual-arm / multi-arm
+robots such as Enlight-LL and MICO by applying each command to every single-arm joint
+group.
 
 This program is provided only as an example. Users must adapt it to their own application
 requirements, safety procedures, and software architecture before deployment.
@@ -27,7 +29,6 @@ import math
 from typing import List, Optional, Dict, Callable
 
 # pip install flexivtdk (installs the matching flexivrdk dependency)
-import flexivrdk
 import flexivtdk
 
 
@@ -44,11 +45,15 @@ kPreferredJntPos = _deg2rad_list([60, -60, -85, 115, 70, 0, 0])
 kHomeJntPos = _deg2rad_list([0, -40, 0, 90, 0, 40, 0])
 kDefaultMaxContactWrench = [25.0, 25.0, 25.0, 10.0, 10.0, 10.0]
 kIdx = 0
-kJointGroup = flexivrdk.JointGroup.ARM_1
+
+# Single-arm joint groups discovered from the connected robot
+g_joint_groups = []
+g_joint_group_names = {}
 
 # Mutable process state
 g_stop_event = threading.Event()
-g_gripper_name = ""
+g_gripper_names = []
+g_gripper_by_group = {}
 
 
 def log_info(msg):
@@ -63,20 +68,54 @@ def log_error(msg):
     print(f"[error] {msg}", file=sys.stderr)
 
 
-def print_teleop_status(status):
+def joint_group_name(group):
+    return g_joint_group_names.get(group, str(group))
+
+
+def discover_joint_groups(robot):
+    """Discover every single-arm joint group on the connected robot."""
+    global g_joint_groups, g_joint_group_names
+    single_arm_groups = robot.info().single_arm_groups
+    if not single_arm_groups:
+        raise RuntimeError("No single-arm joint group found on the connected robot")
+    g_joint_groups = list(single_arm_groups.keys())
+    g_joint_group_names = dict(single_arm_groups)
+    for name in g_joint_group_names.values():
+        log_info("Joint group [{}] will be used for teleoperation".format(name))
+
+
+def map_gripper_names():
+    """Map [-n] gripper names onto the discovered joint groups."""
+    global g_gripper_by_group
+    g_gripper_by_group = {}
+    if not g_gripper_names:
+        return
+    if len(g_gripper_names) == 1:
+        for group in g_joint_groups:
+            g_gripper_by_group[group] = g_gripper_names[0]
+        return
+    if len(g_gripper_names) != len(g_joint_groups):
+        raise ValueError(
+            "Provide either one --gripper-name for every joint group, or one name per group")
+    for group, name in zip(g_joint_groups, g_gripper_names):
+        g_gripper_by_group[group] = name
+
+
+def print_teleop_status(group, status):
     """Print a TeleopStatus snapshot from GetTeleopStatus()."""
+    name = joint_group_name(group)
     log_info(
-        "Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
+        "[{}] Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
         "motion_restricted={} latency={:.1f}/{:.1f} ms".format(
-            status.initialized, status.started, status.engaged, status.stopped,
+            name, status.initialized, status.started, status.engaged, status.stopped,
             status.fault, status.motion_restricted, status.latency_ms,
             status.latency_threshold_ms))
     if status.primary.code == flexivtdk.TeleopIssueCode.NONE:
-        log_info("No teleop restriction. Safe to continue.")
+        log_info("[{}] No teleop restriction. Safe to continue.".format(name))
         return
     issue = status.primary
     level = flexivtdk.TeleopIssueLevelStr[int(issue.level)]
-    log_warn(f"[{level}] {issue.title} | {issue.description} | {issue.suggestion}")
+    log_warn(f"[{name}] [{level}] {issue.title} | {issue.description} | {issue.suggestion}")
     for extra in status.issues:
         if (extra.code == issue.code and extra.side == issue.side
                 and extra.joint_index == issue.joint_index):
@@ -86,13 +125,15 @@ def print_teleop_status(status):
 
 
 def print_gripper_states(gripper: flexivtdk.GripperRemoteControl):
-    try:
-        states = gripper.states(kIdx, kJointGroup)
-        log_info(
-            "Gripper states: width = {:.4f} m, force = {:.2f} N, is_moving = {}".format(
-                states.width, states.force, states.is_moving))
-    except Exception as e:
-        log_warn(f"Gripper states not available yet: {e}")
+    for group in g_gripper_by_group:
+        try:
+            states = gripper.states(kIdx, group)
+            log_info(
+                "[{}] Gripper states: width = {:.4f} m, force = {:.2f} N, is_moving = {}".format(
+                    joint_group_name(group), states.width, states.force, states.is_moving))
+        except Exception as e:
+            log_warn("[{}] Gripper states not available yet: {}".format(
+                joint_group_name(group), e))
 
 
 class WanTeleoperationController:
@@ -203,27 +244,31 @@ class WanTeleoperationController:
 
     def _print_teleop_status(self):
         try:
-            print_teleop_status(self.teleop.GetTeleopStatus(self.index, kJointGroup))
+            for group in g_joint_groups:
+                print_teleop_status(group, self.teleop.GetTeleopStatus(self.index, group))
         except Exception as e:
             log_error(f"Failed to get teleop status: {e}")
 
     def _safe_engage(self, engage: bool):
         try:
-            self.teleop.Engage(self.index, kJointGroup, engage)
+            for group in g_joint_groups:
+                self.teleop.Engage(self.index, group, engage)
             log_info(f"Teleop {'engaged' if engage else 'disengaged'}")
         except Exception as e:
             log_error(f"Failed to {'engage' if engage else 'disengage'} teleop: {e}")
 
     def _safe_set_nullspace(self, posture: List[float]):
         try:
-            self.teleop.SetNullSpacePosture(self.index, kJointGroup, posture)
+            for group in g_joint_groups:
+                self.teleop.SetNullSpacePosture(self.index, group, posture)
             log_info("Nullspace posture set")
         except Exception as e:
             log_error(f"Failed to set nullspace posture: {e}")
 
     def _safe_set_max_contact_wrench(self, wrench: List[float]):
         try:
-            self.teleop.SetMaxContactWrench(self.index, kJointGroup, wrench)
+            for group in g_joint_groups:
+                self.teleop.SetMaxContactWrench(self.index, group, wrench)
             log_info("Max contact wrench set")
         except Exception as e:
             log_error(f"Failed to set max contact wrench: {e}")
@@ -237,56 +282,67 @@ class WanTeleoperationController:
     def _gripper_enable(self):
         if not self._require_leader('G'):
             return
-        self.gripper.Enable(self.index, kJointGroup, g_gripper_name)
-        log_info(f"Follower gripper [{g_gripper_name}] enabled")
+        for group, name in g_gripper_by_group.items():
+            self.gripper.Enable(self.index, group, name)
+            log_info("[{}] Follower gripper [{}] enabled".format(joint_group_name(group), name))
 
     def _gripper_disable(self):
         if not self._require_leader('D'):
             return
-        self.gripper.Disable(self.index, kJointGroup)
-        log_info("Follower gripper disabled")
+        for group in g_gripper_by_group:
+            self.gripper.Disable(self.index, group)
+            log_info("[{}] Follower gripper disabled".format(joint_group_name(group)))
 
     def _gripper_init(self):
         if not self._require_leader('N'):
             return
-        self.gripper.Init(self.index, kJointGroup)
-        log_info("Follower gripper initialization triggered")
+        for group in g_gripper_by_group:
+            self.gripper.Init(self.index, group)
+            log_info("[{}] Follower gripper initialization triggered".format(
+                joint_group_name(group)))
 
     def _gripper_open(self):
         if not self._require_leader('o'):
             return
-        params = self.gripper.params(self.index, kJointGroup)
-        velocity = _clamp(0.5 * params.max_vel, params.min_vel, params.max_vel)
-        force_limit = _clamp(0.5 * params.max_force, params.min_force, params.max_force)
-        self.gripper.Move(self.index, kJointGroup, params.max_width, velocity, force_limit)
-        log_info(
-            "Open command sent: width = {:.4f} m, velocity = {:.4f} m/s, force_limit = {:.2f} N"
-            .format(params.max_width, velocity, force_limit))
+        for group in g_gripper_by_group:
+            params = self.gripper.params(self.index, group)
+            velocity = _clamp(0.5 * params.max_vel, params.min_vel, params.max_vel)
+            force_limit = _clamp(0.5 * params.max_force, params.min_force, params.max_force)
+            self.gripper.Move(self.index, group, params.max_width, velocity, force_limit)
+            log_info(
+                "[{}] Open command sent: width = {:.4f} m, velocity = {:.4f} m/s, "
+                "force_limit = {:.2f} N".format(
+                    joint_group_name(group), params.max_width, velocity, force_limit))
 
     def _gripper_close(self):
         if not self._require_leader('c'):
             return
-        params = self.gripper.params(self.index, kJointGroup)
-        force = _clamp(0.5 * params.max_force, params.min_force, params.max_force)
-        self.gripper.Grasp(self.index, kJointGroup, force)
-        log_info("Grasp command sent: force = {:.2f} N".format(force))
+        for group in g_gripper_by_group:
+            params = self.gripper.params(self.index, group)
+            force = _clamp(0.5 * params.max_force, params.min_force, params.max_force)
+            self.gripper.Grasp(self.index, group, force)
+            log_info("[{}] Grasp command sent: force = {:.2f} N".format(
+                joint_group_name(group), force))
 
     def _gripper_stop(self):
         if not self._require_leader('s'):
             return
-        self.gripper.Stop(self.index, kJointGroup)
-        log_info("Stop command sent")
+        for group in g_gripper_by_group:
+            self.gripper.Stop(self.index, group)
+            log_info("[{}] Stop command sent".format(joint_group_name(group)))
 
     def _print_gripper_params(self):
-        try:
-            params = self.gripper.params(self.index, kJointGroup)
-            log_info(
-                "Gripper params: width = [{:.4f}, {:.4f}] m, velocity = [{:.4f}, "
-                "{:.4f}] m/s, force = [{:.2f}, {:.2f}] N".format(
-                    params.min_width, params.max_width, params.min_vel, params.max_vel,
-                    params.min_force, params.max_force))
-        except Exception as e:
-            log_warn(f"Gripper params not available yet: {e}")
+        for group in g_gripper_by_group:
+            try:
+                params = self.gripper.params(self.index, group)
+                log_info(
+                    "[{}] Gripper params: width = [{:.4f}, {:.4f}] m, velocity = [{:.4f}, "
+                    "{:.4f}] m/s, force = [{:.2f}, {:.2f}] N".format(
+                        joint_group_name(group), params.min_width, params.max_width,
+                        params.min_vel, params.max_vel, params.min_force, params.max_force))
+            except Exception as e:
+                log_warn("[{}] Gripper params not available yet: {}".format(
+                    joint_group_name(group), e))
 
     def handle_command(self, user_input: str) -> bool:
         if not user_input:
@@ -315,7 +371,9 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopWAN,
         try:
             di_state = teleop.digital_inputs(kIdx)
             if di_state and len(di_state) > 0:
-                teleop.Engage(kIdx, kJointGroup, bool(di_state[0]))
+                engage_state = bool(di_state[0])
+                for group in g_joint_groups:
+                    teleop.Engage(kIdx, group, engage_state)
 
             if gripper is not None and di_state and len(di_state) > 1:
                 di1_raw = bool(di_state[1])
@@ -325,27 +383,30 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopWAN,
                         di1_stable = di1_raw
                         di1_counter = 0
                         if di1_stable:
-                            try:
-                                params = gripper.params(kIdx, kJointGroup)
-                                if not gripper_opened:
-                                    width = _clamp(0.5 * params.max_width, params.min_width,
-                                                   params.max_width)
-                                    velocity = _clamp(0.5 * params.max_vel, params.min_vel,
-                                                      params.max_vel)
-                                    force_limit = _clamp(0.5 * params.max_force,
-                                                         params.min_force, params.max_force)
-                                    gripper.Move(kIdx, kJointGroup, width, velocity, force_limit)
-                                    gripper_opened = True
-                                    log_info(
-                                        f"DI1 pressed: opening gripper to width = {width:.4f} m")
-                                else:
-                                    force = _clamp(40.0, params.min_force, params.max_force)
-                                    gripper.Grasp(kIdx, kJointGroup, force)
-                                    gripper_opened = False
-                                    log_info(
-                                        f"DI1 pressed: closing gripper with force = {force:.2f} N")
-                            except Exception as e:
-                                log_warn(f"DI1 gripper action failed: {e}")
+                            for group in g_gripper_by_group:
+                                try:
+                                    params = gripper.params(kIdx, group)
+                                    if not gripper_opened:
+                                        width = _clamp(0.5 * params.max_width, params.min_width,
+                                                       params.max_width)
+                                        velocity = _clamp(0.5 * params.max_vel, params.min_vel,
+                                                          params.max_vel)
+                                        force_limit = _clamp(0.5 * params.max_force,
+                                                             params.min_force, params.max_force)
+                                        gripper.Move(kIdx, group, width, velocity, force_limit)
+                                        log_info(
+                                            "[{}] DI1 pressed: opening gripper to width = "
+                                            "{:.4f} m".format(joint_group_name(group), width))
+                                    else:
+                                        force = _clamp(40.0, params.min_force, params.max_force)
+                                        gripper.Grasp(kIdx, group, force)
+                                        log_info(
+                                            "[{}] DI1 pressed: closing gripper with force = "
+                                            "{:.2f} N".format(joint_group_name(group), force))
+                                except Exception as e:
+                                    log_warn("[{}] DI1 gripper action failed: {}".format(
+                                        joint_group_name(group), e))
+                            gripper_opened = not gripper_opened
                 else:
                     di1_counter = 0
         except Exception as e:
@@ -382,17 +443,18 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
     parser.add_argument("-r", "--role", required=True, choices=["leader", "follower"], help="role in teleop")
     parser.add_argument("-c", "--client-config", required=True,
         help="Path to client.conf from the TDK Server credential package")
-    parser.add_argument("-n", "--gripper-name", default="",
-        help="Follower gripper device name. Enables GripperRemoteControl")
+    parser.add_argument("-n", "--gripper-name", action="append", default=[],
+        help="Follower gripper device name. Repeat once per joint group, or provide one name "
+             "for every group. Enables GripperRemoteControl")
     parser.add_argument("-D", "--enable-digital-input", action="store_true",
         help="enable digital input reading task")
     return parser.parse_args(argv)
 
 
 def main(argv: Optional[List[str]] = None):
-    global g_gripper_name
+    global g_gripper_names
     args = parse_args(argv)
-    g_gripper_name = args.gripper_name
+    g_gripper_names = list(args.gripper_name)
 
     if args.role == 'follower':
         role = flexivtdk.Role.WAN_TELEOP_FOLLOWER
@@ -416,23 +478,34 @@ def main(argv: Optional[List[str]] = None):
             "role={} robot_pair_sn=({}, {})".format(
                 flexivtdk.RoleTypeStr[int(teleop.role())], pair_sn[0], pair_sn[1]))
 
-        if g_gripper_name:
+        # Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        # expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        discover_joint_groups(teleop.instance(kIdx))
+        map_gripper_names()
+
+        if g_gripper_by_group:
             gripper = flexivtdk.GripperRemoteControl(teleop, network_cfg)
-            log_info(f"Gripper remote control is ENABLED, target gripper device: [{g_gripper_name}]")
+            for group, name in g_gripper_by_group.items():
+                log_info(
+                    "Gripper remote control is ENABLED for [{}], target gripper device: [{}]"
+                    .format(joint_group_name(group), name))
         else:
             log_info("Gripper remote control is DISABLED (no --gripper-name provided).")
 
         teleop.Init()
         teleop.Start()
-        teleop.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench)
+        for group in g_joint_groups:
+            teleop.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench)
 
         if role == flexivtdk.Role.WAN_TELEOP_FOLLOWER and gripper is not None:
-            try:
-                gripper.EnableLocal(kIdx, kJointGroup, g_gripper_name)
-            except Exception as e:
-                log_error(
-                    f"Failed to auto-enable gripper [{g_gripper_name}] on follower: {e}. "
-                    "The leader can still retry via the 'G' console command.")
+            for group, name in g_gripper_by_group.items():
+                try:
+                    gripper.EnableLocal(kIdx, group, name)
+                except Exception as e:
+                    log_error(
+                        f"Failed to auto-enable gripper [{name}] on follower group "
+                        f"[{joint_group_name(group)}]: {e}. "
+                        "The leader can still retry via the 'G' console command.")
 
         log_info("WAN Teleop started.")
 

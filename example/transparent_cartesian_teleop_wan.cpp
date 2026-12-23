@@ -3,7 +3,9 @@
  * @brief Example usage of Transparent Cartesian teleoperation over WAN (TDK Standard Edition,
  * peer-to-peer TCP). Controls a follower robot from a leader robot with transparent force
  * feedback. Supports keyboard and digital input engage/disengage, message latency query, nullspace
- * posture tuning, max contact wrench setting, and teleop status query.
+ * posture tuning, max contact wrench setting, and teleop status query. Works with single-arm
+ * robots and with dual-arm / multi-arm robots such as Enlight-LL and MICO by applying each command
+ * to every single-arm joint group.
  * @note This program is provided only as an example. Users must adapt it to their own application
  * requirements, safety procedures, and software architecture before deployment.
  * @copyright Copyright (C) 2016-2026 Flexiv Ltd. All Rights Reserved.
@@ -21,6 +23,7 @@
 #include <functional>
 #include <iostream>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -29,9 +32,8 @@
 namespace {
 
 /** Nullspace to a preferred posture */
-const std::vector<double> kPreferredJntPos
-    = {60 * M_PI / 180.0, -60 * M_PI / 180.0, -85 * M_PI / 180.0, 115 * M_PI / 180.0,
-        70 * M_PI / 180.0, 0 * M_PI / 180.0, 0 * M_PI / 180.0};
+const std::vector<double> kPreferredJntPos = {60 * M_PI / 180.0, -60 * M_PI / 180.0,
+    -85 * M_PI / 180.0, 115 * M_PI / 180.0, 70 * M_PI / 180.0, 0 * M_PI / 180.0, 0 * M_PI / 180.0};
 
 /** Nullspace to Home posture */
 const std::vector<double> kHomeJntPos = {0 * M_PI / 180.0, -40 * M_PI / 180.0, 0 * M_PI / 180.0,
@@ -44,8 +46,8 @@ const std::array<double, flexiv::tdk::kCartDoF> kDefaultMaxContactWrench
 /** Robot pair index used by this example */
 constexpr unsigned int kIdx = 0;
 
-/** Single-arm joint group controlled by this example */
-constexpr auto kJointGroup = flexiv::rdk::JointGroup::ARM_1;
+/** Single-arm joint groups discovered from the connected robot */
+std::vector<flexiv::rdk::JointGroup> g_joint_groups;
 
 /** Atomic signal to stop console and DI reading tasks */
 std::atomic<bool> g_running {true};
@@ -68,30 +70,47 @@ void LogError(const std::string& msg)
     std::cerr << "[error] " << msg << std::endl;
 }
 
-void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
+std::string JointGroupName(flexiv::rdk::JointGroup group)
 {
-    LogInfo("Teleop status: initialized=" + std::to_string(status.initialized)
-            + " started=" + std::to_string(status.started)
-            + " engaged=" + std::to_string(status.engaged)
-            + " stopped=" + std::to_string(status.stopped)
-            + " fault=" + std::to_string(status.fault)
-            + " motion_restricted=" + std::to_string(status.motion_restricted) + " latency="
-            + std::to_string(status.latency_ms) + "/" + std::to_string(status.latency_threshold_ms)
-            + " ms");
+    return flexiv::rdk::JointGroupNames().at(group);
+}
+
+void DiscoverJointGroups(const flexiv::rdk::Robot& robot)
+{
+    g_joint_groups.clear();
+    const auto info = robot.info();
+    if (info.single_arm_groups.empty()) {
+        throw std::runtime_error("No single-arm joint group found on the connected robot");
+    }
+    for (const auto& group_entry : info.single_arm_groups) {
+        g_joint_groups.push_back(group_entry.first);
+        LogInfo("Joint group [" + group_entry.second + "] will be used for teleoperation");
+    }
+}
+
+void PrintTeleopStatus(flexiv::rdk::JointGroup group, const flexiv::tdk::TeleopStatus& status)
+{
+    LogInfo("[" + JointGroupName(group) + "] Teleop status: initialized="
+            + std::to_string(status.initialized) + " started=" + std::to_string(status.started)
+            + " engaged=" + std::to_string(status.engaged) + " stopped="
+            + std::to_string(status.stopped) + " fault=" + std::to_string(status.fault)
+            + " motion_restricted=" + std::to_string(status.motion_restricted)
+            + " latency=" + std::to_string(status.latency_ms) + "/"
+            + std::to_string(status.latency_threshold_ms) + " ms");
     if (status.primary.code == flexiv::tdk::TeleopIssueCode::NONE) {
-        LogInfo("No teleop restriction. Safe to continue.");
+        LogInfo("[" + JointGroupName(group) + "] No teleop restriction. Safe to continue.");
         return;
     }
     const auto& issue = status.primary;
-    LogWarn(std::string("[") + flexiv::tdk::TeleopIssueLevelNames().at(issue.level)
-            + "] " + issue.title + " | " + issue.description + " | " + issue.suggestion);
+    LogWarn(std::string("[") + JointGroupName(group) + "] ["
+            + flexiv::tdk::TeleopIssueLevelNames().at(issue.level) + "] " + issue.title + " | "
+            + issue.description + " | " + issue.suggestion);
     for (const auto& extra : status.issues) {
         if (extra.code == issue.code && extra.side == issue.side
             && extra.joint_index == issue.joint_index) {
             continue;
         }
-        LogWarn(std::string("  also: [")
-                + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
+        LogWarn(std::string("  also: [") + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
                 + extra.title);
     }
 }
@@ -135,7 +154,10 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop)
 {
     while (g_running.load() && !teleop.fault(kIdx)) {
         try {
-            teleop.Engage(kIdx, kJointGroup, teleop.digital_inputs(kIdx)[0]);
+            const bool engaged = teleop.digital_inputs(kIdx)[0];
+            for (const auto group : g_joint_groups) {
+                teleop.Engage(kIdx, group, engaged);
+            }
         } catch (const std::exception& e) {
             LogError(std::string("Exception in ReadDigitalInputTask: ") + e.what());
         }
@@ -190,19 +212,29 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop)
         try {
             switch (user_input[0]) {
                 case 'r':
-                    teleop.Engage(kIdx, kJointGroup, true);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, true);
+                    }
                     break;
                 case 'R':
-                    teleop.Engage(kIdx, kJointGroup, false);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, false);
+                    }
                     break;
                 case 'i':
-                    teleop.SetNullSpacePosture(kIdx, kJointGroup, kPreferredJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetNullSpacePosture(kIdx, group, kPreferredJntPos);
+                    }
                     break;
                 case 'I':
-                    teleop.SetNullSpacePosture(kIdx, kJointGroup, kHomeJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetNullSpacePosture(kIdx, group, kHomeJntPos);
+                    }
                     break;
                 case 'p':
-                    teleop.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench);
+                    }
                     break;
                 case 'u':
                     teleop.Init();
@@ -221,7 +253,9 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop)
                     break;
                 }
                 case 'h':
-                    PrintTeleopStatus(teleop.GetTeleopStatus(kIdx, kJointGroup));
+                    for (const auto group : g_joint_groups) {
+                        PrintTeleopStatus(group, teleop.GetTeleopStatus(kIdx, group));
+                    }
                     break;
                 default:
                     LogWarn("Invalid command!");
@@ -322,23 +356,31 @@ int main(int argc, char* argv[])
         flexiv::tdk::TransparentCartesianTeleopWAN tctw(robot_sn_pairs, g_role, network_cfg);
 
         const auto pair_sn = tctw.robot_pair_sn(kIdx);
-        LogInfo(std::string("role=") + flexiv::tdk::RoleNames().at(tctw.role())
-                + " robot_pair_sn=(" + pair_sn.first + ", " + pair_sn.second + ")");
+        LogInfo(std::string("role=") + flexiv::tdk::RoleNames().at(tctw.role()) + " robot_pair_sn=("
+                + pair_sn.first + ", " + pair_sn.second + ")");
+
+        // Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        // expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        DiscoverJointGroups(*tctw.instance(kIdx));
 
         tctw.Init();
         tctw.Start();
-        tctw.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench);
+        for (const auto group : g_joint_groups) {
+            tctw.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench);
+        }
 
         std::thread console_thread(std::bind(ConsoleTask, std::ref(tctw)));
 
         std::optional<std::thread> pedal_thread;
         if (g_role == flexiv::tdk::Role::WAN_TELEOP_LEADER && enable_digital_input) {
-            LogInfo("Starting ReadDigitalInputTask thread as role is 'leader' and requested by -D "
-                    "flag.");
+            LogInfo(
+                "Starting ReadDigitalInputTask thread as role is 'leader' and requested by -D "
+                "flag.");
             pedal_thread.emplace(ReadDigitalInputTask, std::ref(tctw));
         } else {
-            LogInfo("ReadDigitalInputTask thread NOT started (role is not 'leader' or -D flag not "
-                    "provided).");
+            LogInfo(
+                "ReadDigitalInputTask thread NOT started (role is not 'leader' or -D flag not "
+                "provided).");
         }
 
         console_thread.join();

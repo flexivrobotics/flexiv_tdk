@@ -4,7 +4,9 @@
  * TDK Server credential). Controls a follower robot from a leader robot with transparent force
  * feedback. Supports keyboard and digital input engage/disengage, message latency query, nullspace
  * posture tuning, max contact wrench setting, and teleop status query. Optionally enables
- * GripperRemoteControl when a follower gripper device name is provided.
+ * GripperRemoteControl when a follower gripper device name is provided. Works with single-arm
+ * robots and with dual-arm / multi-arm robots such as Enlight-LL and MICO by applying each command
+ * to every single-arm joint group.
  * @note This program is provided only as an example. Users must adapt it to their own application
  * requirements, safety procedures, and software architecture before deployment.
  * @copyright Copyright (C) 2016-2026 Flexiv Ltd. All Rights Reserved.
@@ -23,7 +25,9 @@
 #include <cmath>
 #include <functional>
 #include <iostream>
+#include <map>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <utility>
@@ -46,8 +50,8 @@ const std::array<double, flexiv::tdk::kCartDoF> kDefaultMaxContactWrench
 /** Robot pair index used by this example */
 constexpr unsigned int kIdx = 0;
 
-/** Single-arm joint group controlled by this example */
-constexpr auto kJointGroup = flexiv::rdk::JointGroup::ARM_1;
+/** Single-arm joint groups discovered from the connected robot */
+std::vector<flexiv::rdk::JointGroup> g_joint_groups;
 
 /** Atomic signal to stop console and DI reading tasks */
 std::atomic<bool> g_running {true};
@@ -55,8 +59,11 @@ std::atomic<bool> g_running {true};
 /** Teleop role, assigned from [-r] */
 flexiv::tdk::Role g_role = flexiv::tdk::Role::UNKNOWN;
 
-/** Name of the gripper device configured in Elements -> Device on the follower robot */
-std::string g_gripper_name;
+/** Gripper device names from [-n], mapped onto the discovered joint groups */
+std::vector<std::string> g_gripper_names;
+
+/** Joint group -> gripper device name after mapping */
+std::map<flexiv::rdk::JointGroup, std::string> g_gripper_by_group;
 
 void LogInfo(const std::string& msg)
 {
@@ -73,42 +80,84 @@ void LogError(const std::string& msg)
     std::cerr << "[error] " << msg << std::endl;
 }
 
-void PrintTeleopStatus(const flexiv::tdk::TeleopStatus& status)
+std::string JointGroupName(flexiv::rdk::JointGroup group)
 {
-    LogInfo("Teleop status: initialized=" + std::to_string(status.initialized) + " started="
-            + std::to_string(status.started) + " engaged=" + std::to_string(status.engaged)
-            + " stopped=" + std::to_string(status.stopped)
-            + " fault=" + std::to_string(status.fault)
+    return flexiv::rdk::JointGroupNames().at(group);
+}
+
+void DiscoverJointGroups(const flexiv::rdk::Robot& robot)
+{
+    g_joint_groups.clear();
+    const auto info = robot.info();
+    if (info.single_arm_groups.empty()) {
+        throw std::runtime_error("No single-arm joint group found on the connected robot");
+    }
+    for (const auto& group_entry : info.single_arm_groups) {
+        g_joint_groups.push_back(group_entry.first);
+        LogInfo("Joint group [" + group_entry.second + "] will be used for teleoperation");
+    }
+}
+
+void MapGripperNames()
+{
+    g_gripper_by_group.clear();
+    if (g_gripper_names.empty()) {
+        return;
+    }
+    if (g_gripper_names.size() == 1) {
+        for (const auto group : g_joint_groups) {
+            g_gripper_by_group.emplace(group, g_gripper_names.front());
+        }
+        return;
+    }
+    if (g_gripper_names.size() != g_joint_groups.size()) {
+        throw std::invalid_argument(
+            "Provide either one [-n gripper_name] for every joint group, or one name per group");
+    }
+    for (size_t i = 0; i < g_joint_groups.size(); ++i) {
+        g_gripper_by_group.emplace(g_joint_groups[i], g_gripper_names[i]);
+    }
+}
+
+void PrintTeleopStatus(flexiv::rdk::JointGroup group, const flexiv::tdk::TeleopStatus& status)
+{
+    LogInfo("[" + JointGroupName(group) + "] Teleop status: initialized="
+            + std::to_string(status.initialized) + " started=" + std::to_string(status.started)
+            + " engaged=" + std::to_string(status.engaged) + " stopped="
+            + std::to_string(status.stopped) + " fault=" + std::to_string(status.fault)
             + " motion_restricted=" + std::to_string(status.motion_restricted)
             + " latency=" + std::to_string(status.latency_ms) + "/"
             + std::to_string(status.latency_threshold_ms) + " ms");
     if (status.primary.code == flexiv::tdk::TeleopIssueCode::NONE) {
-        LogInfo("No teleop restriction. Safe to continue.");
+        LogInfo("[" + JointGroupName(group) + "] No teleop restriction. Safe to continue.");
         return;
     }
     const auto& issue = status.primary;
-    LogWarn(std::string("[") + flexiv::tdk::TeleopIssueLevelNames().at(issue.level)
-            + "] " + issue.title + " | " + issue.description + " | " + issue.suggestion);
+    LogWarn(std::string("[") + JointGroupName(group) + "] ["
+            + flexiv::tdk::TeleopIssueLevelNames().at(issue.level) + "] " + issue.title + " | "
+            + issue.description + " | " + issue.suggestion);
     for (const auto& extra : status.issues) {
         if (extra.code == issue.code && extra.side == issue.side
             && extra.joint_index == issue.joint_index) {
             continue;
         }
-        LogWarn(std::string("  also: [")
-                + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
+        LogWarn(std::string("  also: [") + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
                 + extra.title);
     }
 }
 
 void PrintGripperStates(flexiv::tdk::GripperRemoteControl& gripper)
 {
-    try {
-        auto states = gripper.states(kIdx, kJointGroup);
-        LogInfo("Gripper states: width = " + std::to_string(states.width)
-                + " m, force = " + std::to_string(states.force)
-                + " N, is_moving = " + std::string(states.is_moving ? "true" : "false"));
-    } catch (const std::exception& e) {
-        LogWarn(std::string("Gripper states not available yet: ") + e.what());
+    for (const auto& gripper_entry : g_gripper_by_group) {
+        try {
+            auto states = gripper.states(kIdx, gripper_entry.first);
+            LogInfo("[" + JointGroupName(gripper_entry.first) + "] Gripper states: width = "
+                    + std::to_string(states.width) + " m, force = " + std::to_string(states.force)
+                    + " N, is_moving = " + std::string(states.is_moving ? "true" : "false"));
+        } catch (const std::exception& e) {
+            LogWarn("[" + JointGroupName(gripper_entry.first)
+                    + "] Gripper states not available yet: " + e.what());
+        }
     }
 }
 
@@ -123,9 +172,10 @@ void PrintHelp()
     std::cout<<"     -r     [necessary] Role of participants in teleop. can be [follower] or [leader]"<<std::endl;
     std::cout<<"     -c     [necessary] Path to client.conf from the TDK Server credential package."<<std::endl;
     std::cout<<"     -n     [optional]  Follower gripper device name configured in Elements -> Device." << std::endl;
-    std::cout<<"                       To enable GripperRemoteControl, both leader and follower sides must provide the same gripper name." << std::endl;
+    std::cout<<"                       Repeat [-n] once per joint group on a dual-arm robot, or provide one name for every group." << std::endl;
+    std::cout<<"                       To enable GripperRemoteControl, both leader and follower sides must provide the same gripper name(s)." << std::endl;
     std::cout<<"     -D     [optional] Enable Digital Input reading task." << std::endl;
-    std::cout<<"                       Leader DI0 engages arm teleop; with [-n], DI1 toggles the follower gripper." << std::endl;
+    std::cout<<"                       Leader DI0 engages arm teleop; with [-n], DI1 toggles the follower gripper(s)." << std::endl;
     std::cout<<"Usage: sudo ./transparent_cartesian_teleop_wan_pro [-l leader_robot_serial_number] [-f follower_robot_serial_number] [-r leader/follower] [-c client.conf] [-n gripper_name] [-D]"<<std::endl;
     // clang-format on
 }
@@ -157,7 +207,10 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop,
     while (g_running.load() && !teleop.fault(kIdx)) {
         try {
             const auto digital_inputs = teleop.digital_inputs(kIdx);
-            teleop.Engage(kIdx, kJointGroup, digital_inputs[0]);
+            const bool engaged = digital_inputs[0];
+            for (const auto group : g_joint_groups) {
+                teleop.Engage(kIdx, group, engaged);
+            }
 
             if (gripper.has_value() && digital_inputs.size() > 1) {
                 const bool di1_raw = digital_inputs[1];
@@ -166,30 +219,35 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop,
                         di1_stable = di1_raw;
                         di1_counter = 0;
                         if (di1_stable) {
-                            try {
-                                auto params = gripper->params(kIdx, kJointGroup);
-                                if (!gripper_opened) {
-                                    double width = std::clamp(
-                                        0.5 * params.max_width, params.min_width, params.max_width);
-                                    double velocity = std::clamp(
-                                        0.5 * params.max_vel, params.min_vel, params.max_vel);
-                                    double force_limit = std::clamp(
-                                        0.5 * params.max_force, params.min_force, params.max_force);
-                                    gripper->Move(kIdx, kJointGroup, width, velocity, force_limit);
-                                    gripper_opened = true;
-                                    LogInfo("DI1 pressed: opening gripper to width = "
-                                            + std::to_string(width) + " m");
-                                } else {
-                                    double force
-                                        = std::clamp(40.0, params.min_force, params.max_force);
-                                    gripper->Grasp(kIdx, kJointGroup, force);
-                                    gripper_opened = false;
-                                    LogInfo("DI1 pressed: closing gripper with force = "
-                                            + std::to_string(force) + " N");
+                            for (const auto& gripper_entry : g_gripper_by_group) {
+                                try {
+                                    auto params = gripper->params(kIdx, gripper_entry.first);
+                                    if (!gripper_opened) {
+                                        double width = std::clamp(0.5 * params.max_width,
+                                            params.min_width, params.max_width);
+                                        double velocity = std::clamp(
+                                            0.5 * params.max_vel, params.min_vel, params.max_vel);
+                                        double force_limit = std::clamp(0.5 * params.max_force,
+                                            params.min_force, params.max_force);
+                                        gripper->Move(kIdx, gripper_entry.first, width, velocity,
+                                            force_limit);
+                                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                                + "] DI1 pressed: opening gripper to width = "
+                                                + std::to_string(width) + " m");
+                                    } else {
+                                        double force
+                                            = std::clamp(40.0, params.min_force, params.max_force);
+                                        gripper->Grasp(kIdx, gripper_entry.first, force);
+                                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                                + "] DI1 pressed: closing gripper with force = "
+                                                + std::to_string(force) + " N");
+                                    }
+                                } catch (const std::exception& e) {
+                                    LogWarn("[" + JointGroupName(gripper_entry.first)
+                                            + "] DI1 gripper action failed: " + e.what());
                                 }
-                            } catch (const std::exception& e) {
-                                LogWarn(std::string("DI1 gripper action failed: ") + e.what());
                             }
+                            gripper_opened = !gripper_opened;
                         }
                     }
                 } else {
@@ -284,19 +342,29 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop,
 
             switch (command) {
                 case 'r':
-                    teleop.Engage(kIdx, kJointGroup, true);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, true);
+                    }
                     break;
                 case 'R':
-                    teleop.Engage(kIdx, kJointGroup, false);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, false);
+                    }
                     break;
                 case 'i':
-                    teleop.SetNullSpacePosture(kIdx, kJointGroup, kPreferredJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetNullSpacePosture(kIdx, group, kPreferredJntPos);
+                    }
                     break;
                 case 'I':
-                    teleop.SetNullSpacePosture(kIdx, kJointGroup, kHomeJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetNullSpacePosture(kIdx, group, kHomeJntPos);
+                    }
                     break;
                 case 'p':
-                    teleop.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench);
+                    }
                     break;
                 case 'u':
                     teleop.Init();
@@ -315,58 +383,83 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop,
                     break;
                 }
                 case 'h':
-                    PrintTeleopStatus(teleop.GetTeleopStatus(kIdx, kJointGroup));
+                    for (const auto group : g_joint_groups) {
+                        PrintTeleopStatus(group, teleop.GetTeleopStatus(kIdx, group));
+                    }
                     break;
                 case 'G':
-                    gripper->Enable(kIdx, kJointGroup, g_gripper_name);
-                    LogInfo("Follower gripper [" + g_gripper_name + "] enabled");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        gripper->Enable(kIdx, gripper_entry.first, gripper_entry.second);
+                        LogInfo("[" + JointGroupName(gripper_entry.first) + "] Follower gripper ["
+                                + gripper_entry.second + "] enabled");
+                    }
                     break;
                 case 'D':
-                    gripper->Disable(kIdx, kJointGroup);
-                    LogInfo("Follower gripper disabled");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        gripper->Disable(kIdx, gripper_entry.first);
+                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                + "] Follower gripper disabled");
+                    }
                     break;
                 case 'N':
-                    gripper->Init(kIdx, kJointGroup);
-                    LogInfo("Follower gripper initialization triggered");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        gripper->Init(kIdx, gripper_entry.first);
+                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                + "] Follower gripper initialization triggered");
+                    }
                     break;
                 case 'o': {
-                    auto params = gripper->params(kIdx, kJointGroup);
-                    double velocity
-                        = std::clamp(0.5 * params.max_vel, params.min_vel, params.max_vel);
-                    double force_limit
-                        = std::clamp(0.5 * params.max_force, params.min_force, params.max_force);
-                    gripper->Move(kIdx, kJointGroup, params.max_width, velocity, force_limit);
-                    LogInfo("Open command sent: width = " + std::to_string(params.max_width)
-                            + " m, velocity = " + std::to_string(velocity)
-                            + " m/s, force_limit = " + std::to_string(force_limit) + " N");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        auto params = gripper->params(kIdx, gripper_entry.first);
+                        double velocity
+                            = std::clamp(0.5 * params.max_vel, params.min_vel, params.max_vel);
+                        double force_limit = std::clamp(
+                            0.5 * params.max_force, params.min_force, params.max_force);
+                        gripper->Move(
+                            kIdx, gripper_entry.first, params.max_width, velocity, force_limit);
+                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                + "] Open command sent: width = " + std::to_string(params.max_width)
+                                + " m, velocity = " + std::to_string(velocity)
+                                + " m/s, force_limit = " + std::to_string(force_limit) + " N");
+                    }
                     break;
                 }
                 case 'c': {
-                    auto params = gripper->params(kIdx, kJointGroup);
-                    double force
-                        = std::clamp(0.5 * params.max_force, params.min_force, params.max_force);
-                    gripper->Grasp(kIdx, kJointGroup, force);
-                    LogInfo("Grasp command sent: force = " + std::to_string(force) + " N");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        auto params = gripper->params(kIdx, gripper_entry.first);
+                        double force = std::clamp(
+                            0.5 * params.max_force, params.min_force, params.max_force);
+                        gripper->Grasp(kIdx, gripper_entry.first, force);
+                        LogInfo("[" + JointGroupName(gripper_entry.first)
+                                + "] Grasp command sent: force = " + std::to_string(force) + " N");
+                    }
                     break;
                 }
                 case 's':
-                    gripper->Stop(kIdx, kJointGroup);
-                    LogInfo("Stop command sent");
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        gripper->Stop(kIdx, gripper_entry.first);
+                        LogInfo("[" + JointGroupName(gripper_entry.first) + "] Stop command sent");
+                    }
                     break;
                 case 't':
                     PrintGripperStates(*gripper);
                     break;
                 case 'P': {
-                    try {
-                        auto params = gripper->params(kIdx, kJointGroup);
-                        LogInfo("Gripper params: width = [" + std::to_string(params.min_width)
-                                + ", " + std::to_string(params.max_width) + "] m, velocity = ["
-                                + std::to_string(params.min_vel) + ", "
-                                + std::to_string(params.max_vel) + "] m/s, force = ["
-                                + std::to_string(params.min_force) + ", "
-                                + std::to_string(params.max_force) + "] N");
-                    } catch (const std::exception& e) {
-                        LogWarn(std::string("Gripper params not available yet: ") + e.what());
+                    for (const auto& gripper_entry : g_gripper_by_group) {
+                        try {
+                            auto params = gripper->params(kIdx, gripper_entry.first);
+                            LogInfo("[" + JointGroupName(gripper_entry.first)
+                                    + "] Gripper params: width = ["
+                                    + std::to_string(params.min_width) + ", "
+                                    + std::to_string(params.max_width) + "] m, velocity = ["
+                                    + std::to_string(params.min_vel) + ", "
+                                    + std::to_string(params.max_vel) + "] m/s, force = ["
+                                    + std::to_string(params.min_force) + ", "
+                                    + std::to_string(params.max_force) + "] N");
+                        } catch (const std::exception& e) {
+                            LogWarn("[" + JointGroupName(gripper_entry.first)
+                                    + "] Gripper params not available yet: " + e.what());
+                        }
                     }
                     break;
                 }
@@ -405,7 +498,7 @@ int main(int argc, char* argv[])
                 client_config_file = std::string(optarg);
                 break;
             case 'n':
-                g_gripper_name = std::string(optarg);
+                g_gripper_names.emplace_back(optarg);
                 break;
             case 'D':
                 enable_digital_input = true;
@@ -439,34 +532,47 @@ int main(int argc, char* argv[])
         flexiv::tdk::TransparentCartesianTeleopWAN tctw(robot_sn_pairs, g_role, network_cfg);
 
         const auto pair_sn = tctw.robot_pair_sn(kIdx);
-        LogInfo(std::string("role=") + flexiv::tdk::RoleNames().at(tctw.role())
-                + " robot_pair_sn=(" + pair_sn.first + ", " + pair_sn.second + ")");
+        LogInfo(std::string("role=") + flexiv::tdk::RoleNames().at(tctw.role()) + " robot_pair_sn=("
+                + pair_sn.first + ", " + pair_sn.second + ")");
+
+        // Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        // expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        DiscoverJointGroups(*tctw.instance(kIdx));
+        MapGripperNames();
 
         // Allocate the gripper remote control object on top of the arm teleop object only if
         // [-n] is provided. It reuses the role, robot serial number pairs and rdk::Robot
         // connection of the arm teleop. Without [-n] the program runs as basic arm teleop only.
         std::optional<flexiv::tdk::GripperRemoteControl> gripper;
-        if (!g_gripper_name.empty()) {
+        if (!g_gripper_by_group.empty()) {
             gripper.emplace(tctw, network_cfg);
-            LogInfo("Gripper remote control is ENABLED, target gripper device: [" + g_gripper_name
-                    + "]");
+            for (const auto& gripper_entry : g_gripper_by_group) {
+                LogInfo("Gripper remote control is ENABLED for ["
+                        + JointGroupName(gripper_entry.first) + "], target gripper device: ["
+                        + gripper_entry.second + "]");
+            }
         } else {
             LogInfo("Gripper remote control is DISABLED (no [-n gripper_name] provided).");
         }
 
         tctw.Init();
         tctw.Start();
-        tctw.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench);
+        for (const auto group : g_joint_groups) {
+            tctw.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench);
+        }
 
         // Follower side: enable the configured gripper locally so the leader can see states and
         // send commands without waiting for the Enable RPC.
         if (g_role == flexiv::tdk::Role::WAN_TELEOP_FOLLOWER && gripper.has_value()) {
-            try {
-                gripper->EnableLocal(kIdx, kJointGroup, g_gripper_name);
-            } catch (const std::exception& e) {
-                LogError(std::string("Failed to auto-enable gripper [") + g_gripper_name
-                         + "] on follower: " + e.what()
-                         + ". The leader can still retry via the 'G' console command.");
+            for (const auto& gripper_entry : g_gripper_by_group) {
+                try {
+                    gripper->EnableLocal(kIdx, gripper_entry.first, gripper_entry.second);
+                } catch (const std::exception& e) {
+                    LogError(std::string("Failed to auto-enable gripper [") + gripper_entry.second
+                             + "] on follower group [" + JointGroupName(gripper_entry.first)
+                             + "]: " + e.what()
+                             + ". The leader can still retry via the 'G' console command.");
+                }
             }
         }
 

@@ -6,7 +6,9 @@ transparent_cartesian_teleop_wan.py
 Example usage of Transparent Cartesian teleoperation over WAN (TDK Standard Edition,
 peer-to-peer TCP). Controls a follower robot from a leader robot with transparent
 force feedback. Supports keyboard and digital input engage/disengage, message latency
-query, and teleop status query.
+query, and teleop status query. Works with single-arm robots and with dual-arm /
+multi-arm robots such as Enlight-LL and MICO by applying each command to every
+single-arm joint group.
 
 This program is provided only as an example. Users must adapt it to their own application
 requirements, safety procedures, and software architecture before deployment.
@@ -24,7 +26,6 @@ import math
 from typing import List, Optional, Dict, Callable
 
 # pip install flexivtdk (installs the matching flexivrdk dependency)
-import flexivrdk
 import flexivtdk
 
 
@@ -37,7 +38,10 @@ kPreferredJntPos = _deg2rad_list([60, -60, -85, 115, 70, 0, 0])
 kHomeJntPos = _deg2rad_list([0, -40, 0, 90, 0, 40, 0])
 kDefaultMaxContactWrench = [25.0, 25.0, 25.0, 10.0, 10.0, 10.0]
 kIdx = 0
-kJointGroup = flexivrdk.JointGroup.ARM_1
+
+# Single-arm joint groups discovered from the connected robot
+g_joint_groups = []
+g_joint_group_names = {}
 
 # Mutable process state
 g_stop_event = threading.Event()
@@ -55,20 +59,37 @@ def log_error(msg):
     print(f"[error] {msg}", file=sys.stderr)
 
 
-def print_teleop_status(status):
+def joint_group_name(group):
+    return g_joint_group_names.get(group, str(group))
+
+
+def discover_joint_groups(robot):
+    """Discover every single-arm joint group on the connected robot."""
+    global g_joint_groups, g_joint_group_names
+    single_arm_groups = robot.info().single_arm_groups
+    if not single_arm_groups:
+        raise RuntimeError("No single-arm joint group found on the connected robot")
+    g_joint_groups = list(single_arm_groups.keys())
+    g_joint_group_names = dict(single_arm_groups)
+    for name in g_joint_group_names.values():
+        log_info("Joint group [{}] will be used for teleoperation".format(name))
+
+
+def print_teleop_status(group, status):
     """Print a TeleopStatus snapshot from GetTeleopStatus()."""
+    name = joint_group_name(group)
     log_info(
-        "Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
+        "[{}] Teleop status: initialized={} started={} engaged={} stopped={} fault={} "
         "motion_restricted={} latency={:.1f}/{:.1f} ms".format(
-            status.initialized, status.started, status.engaged, status.stopped,
+            name, status.initialized, status.started, status.engaged, status.stopped,
             status.fault, status.motion_restricted, status.latency_ms,
             status.latency_threshold_ms))
     if status.primary.code == flexivtdk.TeleopIssueCode.NONE:
-        log_info("No teleop restriction. Safe to continue.")
+        log_info("[{}] No teleop restriction. Safe to continue.".format(name))
         return
     issue = status.primary
     level = flexivtdk.TeleopIssueLevelStr[int(issue.level)]
-    log_warn(f"[{level}] {issue.title} | {issue.description} | {issue.suggestion}")
+    log_warn(f"[{name}] [{level}] {issue.title} | {issue.description} | {issue.suggestion}")
     for extra in status.issues:
         if (extra.code == issue.code and extra.side == issue.side
                 and extra.joint_index == issue.joint_index):
@@ -153,27 +174,31 @@ class WanTeleoperationController:
 
     def _print_teleop_status(self):
         try:
-            print_teleop_status(self.teleop.GetTeleopStatus(self.index, kJointGroup))
+            for group in g_joint_groups:
+                print_teleop_status(group, self.teleop.GetTeleopStatus(self.index, group))
         except Exception as e:
             log_error(f"Failed to get teleop status: {e}")
 
     def _safe_engage(self, engage: bool):
         try:
-            self.teleop.Engage(self.index, kJointGroup, engage)
+            for group in g_joint_groups:
+                self.teleop.Engage(self.index, group, engage)
             log_info(f"Teleop {'engaged' if engage else 'disengaged'}")
         except Exception as e:
             log_error(f"Failed to {'engage' if engage else 'disengage'} teleop: {e}")
 
     def _safe_set_nullspace(self, posture: List[float]):
         try:
-            self.teleop.SetNullSpacePosture(self.index, kJointGroup, posture)
+            for group in g_joint_groups:
+                self.teleop.SetNullSpacePosture(self.index, group, posture)
             log_info("Nullspace posture set")
         except Exception as e:
             log_error(f"Failed to set nullspace posture: {e}")
 
     def _safe_set_max_contact_wrench(self, wrench: List[float]):
         try:
-            self.teleop.SetMaxContactWrench(self.index, kJointGroup, wrench)
+            for group in g_joint_groups:
+                self.teleop.SetMaxContactWrench(self.index, group, wrench)
             log_info("Max contact wrench set")
         except Exception as e:
             log_error(f"Failed to set max contact wrench: {e}")
@@ -201,7 +226,9 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopWAN):
         try:
             di_state = teleop.digital_inputs(kIdx)
             if di_state and len(di_state) > 0:
-                teleop.Engage(kIdx, kJointGroup, bool(di_state[0]))
+                engage_state = bool(di_state[0])
+                for group in g_joint_groups:
+                    teleop.Engage(kIdx, group, engage_state)
         except Exception as e:
             log_error(f"Exception in ReadDigitalInputTask: {e}")
         time.sleep(0.01)
@@ -273,9 +300,14 @@ def main(argv: Optional[List[str]] = None):
             "role={} robot_pair_sn=({}, {})".format(
                 flexivtdk.RoleTypeStr[int(teleop.role())], pair_sn[0], pair_sn[1]))
 
+        # Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        # expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        discover_joint_groups(teleop.instance(kIdx))
+
         teleop.Init()
         teleop.Start()
-        teleop.SetMaxContactWrench(kIdx, kJointGroup, kDefaultMaxContactWrench)
+        for group in g_joint_groups:
+            teleop.SetMaxContactWrench(kIdx, group, kDefaultMaxContactWrench)
         log_info("WAN Teleop started.")
 
         console_thr = threading.Thread(target=console_task, args=(teleop,), daemon=True)
