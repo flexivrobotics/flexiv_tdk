@@ -199,14 +199,25 @@ class TeleoperationController:
     def _toggle_axis_lock(self, axis_index: int, lock_type: str, coord_type: flexivtdk.AxisLockFrame):
         """Toggle axis lock for the specified axis and type."""
         try:
+            # Copy the flag list, flip one axis, then assign the whole list back so
+            # the change is stored on the AxisLock object.
             if lock_type == 'trans':
-                self.cmd.lock_trans_axis[axis_index] = not self.cmd.lock_trans_axis[axis_index]
+                lock_axis = list(self.cmd.lock_trans_axis)
+                lock_axis[axis_index] = not lock_axis[axis_index]
+                self.cmd.lock_trans_axis = lock_axis
             elif lock_type == 'ori':
-                self.cmd.lock_ori_axis[axis_index] = not self.cmd.lock_ori_axis[axis_index]
-            
+                lock_axis = list(self.cmd.lock_ori_axis)
+                lock_axis[axis_index] = not lock_axis[axis_index]
+                self.cmd.lock_ori_axis = lock_axis
+            else:
+                raise ValueError(f"Unknown axis lock type: {lock_type}")
+
+            locked = lock_axis[axis_index]
             self.cmd.coord = coord_type
             self.teleop.SetAxisLockCmd(self.index, kJointGroup, self.cmd)
-            log_info(f"Axis lock toggled: {lock_type}[{axis_index}] = {not (self.cmd.lock_trans_axis[axis_index] if lock_type == 'trans' else self.cmd.lock_ori_axis[axis_index])}, coord = {coord_type}")
+            log_info(
+                f"Axis lock toggled: {lock_type}[{axis_index}] = {locked}, "
+                f"coord = {coord_type}")
         except Exception as e:
             log_error(f"Failed to toggle axis lock: {e}")
     
