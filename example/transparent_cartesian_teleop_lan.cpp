@@ -3,43 +3,111 @@
  * @brief Example usage of Transparent Cartesian teleoperation under Local Area Network for
  * controlling a follower robot using a leader robot with transparent force feedback. Supports both
  * keyboard and digital input engage/disengage signal reading, with various axes lock modes, force
- * scaling, and max contact wrench setting, etc.
+ * scaling, max contact wrench setting, and teleop status query, etc. Works with single-arm robots
+ * and with dual-arm / multi-arm robots such as Enlight-LL and MICO by applying each command to
+ * every single-arm joint group.
  * @note This program is provided only as an example. Users must adapt it to their own application
  * requirements, safety procedures, and software architecture before deployment.
- * @copyright Copyright (C) 2016-2025 Flexiv Ltd. All Rights Reserved.
+ * @copyright Copyright (C) 2016-2026 Flexiv Ltd. All Rights Reserved.
  * @author Flexiv
  */
 
 #include <flexiv/tdk/data.hpp>
 #include <flexiv/tdk/transparent_cartesian_teleop_lan.hpp>
 
-#include <spdlog/spdlog.h>
-
 #include <getopt.h>
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
+#include <functional>
 #include <iostream>
-#include <thread>
+#include <map>
 #include <optional>
+#include <stdexcept>
+#include <string>
+#include <thread>
+#include <vector>
 
 namespace {
 /** Nullspace to a preferred posture */
-std::vector<double> kPreferredJntPos = {60 * M_PI / 180.0, -60 * M_PI / 180.0, -85 * M_PI / 180.0,
-    115 * M_PI / 180.0, 70 * M_PI / 180.0, 0 * M_PI / 180.0, 0 * M_PI / 180.0};
+const std::vector<double> kPreferredJntPos = {60 * M_PI / 180.0, -60 * M_PI / 180.0,
+    -85 * M_PI / 180.0, 115 * M_PI / 180.0, 70 * M_PI / 180.0, 0 * M_PI / 180.0, 0 * M_PI / 180.0};
 
 /** Nullspace to Home posture */
-std::vector<double> kHomeJntPos = {0 * M_PI / 180.0, -40 * M_PI / 180.0, 0 * M_PI / 180.0,
+const std::vector<double> kHomeJntPos = {0 * M_PI / 180.0, -40 * M_PI / 180.0, 0 * M_PI / 180.0,
     90 * M_PI / 180.0, 0 * M_PI / 180.0, 40 * M_PI / 180.0, 0 * M_PI / 180.0};
 
-/** Maximum contact wrench for soft contact*/
+/** Maximum contact wrench for soft contact */
 const std::array<double, flexiv::tdk::kCartDoF> kDefaultMaxContactWrench
     = {5.0, 5.0, 5.0, 40.0, 40.0, 40.0};
+
+/** Robot pair index used by this example */
+constexpr unsigned int kIdx = 0;
+
+/** Single-arm joint groups discovered from the connected robots */
+std::vector<flexiv::rdk::JointGroup> g_joint_groups;
 
 /** Atomic signal to stop console and DI reading tasks */
 std::atomic<bool> g_running {true};
 
-/** Single-arm joint group controlled by this example */
-constexpr auto kJointGroup = flexiv::rdk::JointGroup::ARM_1;
+void LogInfo(const std::string& msg)
+{
+    std::cout << "[info] " << msg << std::endl;
+}
+
+void LogWarn(const std::string& msg)
+{
+    std::cerr << "[warn] " << msg << std::endl;
+}
+
+void LogError(const std::string& msg)
+{
+    std::cerr << "[error] " << msg << std::endl;
+}
+
+std::string JointGroupName(flexiv::rdk::JointGroup group)
+{
+    return flexiv::rdk::JointGroupNames().at(group);
+}
+
+void DiscoverJointGroups(const flexiv::rdk::Robot& robot)
+{
+    g_joint_groups.clear();
+    const auto info = robot.info();
+    if (info.single_arm_groups.empty()) {
+        throw std::runtime_error("No single-arm joint group found on the connected robot");
+    }
+    for (const auto& group_entry : info.single_arm_groups) {
+        g_joint_groups.push_back(group_entry.first);
+        LogInfo("Joint group [" + group_entry.second + "] will be used for teleoperation");
+    }
+}
+
+void PrintTeleopStatus(flexiv::rdk::JointGroup group, const flexiv::tdk::TeleopStatus& status)
+{
+    LogInfo("[" + JointGroupName(group) + "] Teleop status: initialized="
+            + std::to_string(status.initialized) + " started=" + std::to_string(status.started)
+            + " engaged=" + std::to_string(status.engaged) + " stopped="
+            + std::to_string(status.stopped) + " fault=" + std::to_string(status.fault)
+            + " motion_restricted=" + std::to_string(status.motion_restricted));
+    if (status.primary.code == flexiv::tdk::TeleopIssueCode::NONE) {
+        LogInfo("[" + JointGroupName(group) + "] No teleop restriction. Safe to continue.");
+        return;
+    }
+    const auto& issue = status.primary;
+    LogWarn(std::string("[") + JointGroupName(group) + "] ["
+            + flexiv::tdk::TeleopIssueLevelNames().at(issue.level) + "] " + issue.title + " | "
+            + issue.description + " | " + issue.suggestion);
+    for (const auto& extra : status.issues) {
+        if (extra.code == issue.code && extra.side == issue.side
+            && extra.joint_index == issue.joint_index) {
+            continue;
+        }
+        LogWarn(std::string("  also: [") + flexiv::tdk::TeleopIssueCodeNames().at(extra.code) + "] "
+                + extra.title);
+    }
+}
 
 } // namespace
 
@@ -70,13 +138,16 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
 {
     while (g_running.load() && !teleop.any_fault()) {
         try {
-            teleop.Engage(0, kJointGroup, teleop.digital_inputs(0).first[0]);
+            const bool engaged = teleop.digital_inputs(kIdx).first[0];
+            for (const auto group : g_joint_groups) {
+                teleop.Engage(kIdx, group, engaged);
+            }
         } catch (const std::exception& e) {
-            spdlog::error("Exception in ReadDigitalInputTask: {}", e.what());
+            LogError(std::string("Exception in ReadDigitalInputTask: ") + e.what());
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    spdlog::info("ReadDigitalInputTask exiting.");
+    LogInfo("ReadDigitalInputTask exiting.");
     return;
 }
 /**
@@ -125,14 +196,25 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
   --- Is teleop stopped or not ---
     s        : Query if teleop stopped or not
 
+  --- Teleop status ---
+    h        : Print why teleop is restricted / paused and what to do next
+
   --- Help ---
     Any other key to show this help menu
         )" << std::endl;
     };
 
-    unsigned int index = 0;
-    flexiv::tdk::AxisLock cmd;
-    teleop.GetAxisLockState(index, kJointGroup, cmd);
+    std::map<flexiv::rdk::JointGroup, flexiv::tdk::AxisLock> cmds;
+    for (const auto group : g_joint_groups) {
+        teleop.GetAxisLockState(kIdx, group, cmds[group]);
+    }
+
+    auto ApplyAxisLock = [&](flexiv::tdk::AxisLockFrame coord) {
+        for (auto& cmd_entry : cmds) {
+            cmd_entry.second.coord = coord;
+            teleop.SetAxisLockCmd(kIdx, cmd_entry.first, cmd_entry.second);
+        }
+    };
 
     while (g_running.load() && !teleop.any_fault()) {
 
@@ -142,7 +224,7 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
         std::getline(std::cin, userInput);
 
         if (userInput.empty()) {
-            spdlog::warn("Empty command!");
+            LogWarn("Empty command!");
             PrintCommandMenu();
             continue;
         }
@@ -150,114 +232,150 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
         try {
             switch (userInput[0]) {
                 case 'x':
-                    cmd.lock_trans_axis[0] = !cmd.lock_trans_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[0] = !cmd_entry.second.lock_trans_axis[0];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
                 case 'y':
-                    cmd.lock_trans_axis[1] = !cmd.lock_trans_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[1] = !cmd_entry.second.lock_trans_axis[1];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
                 case 'z':
-                    cmd.lock_trans_axis[2] = !cmd.lock_trans_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[2] = !cmd_entry.second.lock_trans_axis[2];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
                 case 'q':
-                    cmd.lock_ori_axis[0] = !cmd.lock_ori_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[0] = !cmd_entry.second.lock_ori_axis[0];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
                 case 'w':
-                    cmd.lock_ori_axis[1] = !cmd.lock_ori_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[1] = !cmd_entry.second.lock_ori_axis[1];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
                 case 'e':
-                    cmd.lock_ori_axis[2] = !cmd.lock_ori_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_WORLD;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[2] = !cmd_entry.second.lock_ori_axis[2];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_WORLD);
                     break;
 
                 case 'X':
-                    cmd.lock_trans_axis[0] = !cmd.lock_trans_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[0] = !cmd_entry.second.lock_trans_axis[0];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'Y':
-                    cmd.lock_trans_axis[1] = !cmd.lock_trans_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[1] = !cmd_entry.second.lock_trans_axis[1];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'Z':
-                    cmd.lock_trans_axis[2] = !cmd.lock_trans_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_trans_axis[2] = !cmd_entry.second.lock_trans_axis[2];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'Q':
-                    cmd.lock_ori_axis[0] = !cmd.lock_ori_axis[0];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[0] = !cmd_entry.second.lock_ori_axis[0];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'W':
-                    cmd.lock_ori_axis[1] = !cmd.lock_ori_axis[1];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[1] = !cmd_entry.second.lock_ori_axis[1];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'E':
-                    cmd.lock_ori_axis[2] = !cmd.lock_ori_axis[2];
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis[2] = !cmd_entry.second.lock_ori_axis[2];
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
 
                 case 'r':
-                    teleop.Engage(index, kJointGroup, true);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, true);
+                    }
                     break;
                 case 'R':
-                    teleop.Engage(index, kJointGroup, false);
+                    for (const auto group : g_joint_groups) {
+                        teleop.Engage(kIdx, group, false);
+                    }
                     break;
 
                 case 't':
-                    teleop.SetWrenchFeedbackScalingFactor(index, kJointGroup, 0.5);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetWrenchFeedbackScalingFactor(kIdx, group, 0.5);
+                    }
                     break;
                 case 'T':
-                    teleop.SetWrenchFeedbackScalingFactor(index, kJointGroup, 2);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetWrenchFeedbackScalingFactor(kIdx, group, 2);
+                    }
                     break;
 
                 case 'u':
-                    cmd.lock_ori_axis = {false, false, false};
-                    cmd.lock_trans_axis = {false, false, false};
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis = {false, false, false};
+                        cmd_entry.second.lock_trans_axis = {false, false, false};
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'U':
-                    cmd.lock_ori_axis = {true, true, true};
-                    cmd.lock_trans_axis = {true, true, true};
-                    cmd.coord = flexiv::tdk::CoordType::COORD_TCP;
-                    teleop.SetAxisLockCmd(index, kJointGroup, cmd);
+                    for (auto& cmd_entry : cmds) {
+                        cmd_entry.second.lock_ori_axis = {true, true, true};
+                        cmd_entry.second.lock_trans_axis = {true, true, true};
+                    }
+                    ApplyAxisLock(flexiv::tdk::AxisLockFrame::COORD_TCP);
                     break;
                 case 'i':
-                    teleop.SetLeaderNullSpacePosture(index, kJointGroup, kPreferredJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetLeaderNullSpacePosture(kIdx, group, kPreferredJntPos);
+                    }
                     break;
                 case 'I':
-                    teleop.SetLeaderNullSpacePosture(index, kJointGroup, kHomeJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetLeaderNullSpacePosture(kIdx, group, kHomeJntPos);
+                    }
                     break;
                 case 'o':
-                    teleop.SetFollowerNullSpacePosture(index, kJointGroup, kPreferredJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetFollowerNullSpacePosture(kIdx, group, kPreferredJntPos);
+                    }
                     break;
                 case 'O':
-                    teleop.SetFollowerNullSpacePosture(index, kJointGroup, kHomeJntPos);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetFollowerNullSpacePosture(kIdx, group, kHomeJntPos);
+                    }
                     break;
                 case 'p':
-                    teleop.SetFollowerMaxContactWrench(index, kJointGroup, kDefaultMaxContactWrench);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetFollowerMaxContactWrench(kIdx, group, kDefaultMaxContactWrench);
+                    }
                     break;
 
                 case 'a':
-                    teleop.SetRepulsiveForce(index, kJointGroup, {5, 0, 0});
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetRepulsiveForce(kIdx, group, {5, 0, 0});
+                    }
                     break;
                 case 'A':
-                    teleop.SetRepulsiveForce(index, kJointGroup, {-5, 0, 0});
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetRepulsiveForce(kIdx, group, {-5, 0, 0});
+                    }
                     break;
                 case 'b':
                     teleop.Stop();
@@ -267,27 +385,36 @@ void ConsoleTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
                     teleop.Start();
                     break;
                 case 'c':
-                    teleop.SetWrenchFeedbackScalingFactor(index, kJointGroup, 1);
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetWrenchFeedbackScalingFactor(kIdx, group, 1);
+                    }
                     break;
                 case 'C':
-                    teleop.SetRepulsiveForce(index, kJointGroup, {0, 0, 0});
+                    for (const auto group : g_joint_groups) {
+                        teleop.SetRepulsiveForce(kIdx, group, {0, 0, 0});
+                    }
                     break;
                 case 's':
-                    teleop.stopped(0) ? spdlog::info("Teleop pair 0 stopped")
-                                      : spdlog::info("Teleop pair 0 started");
+                    LogInfo(
+                        teleop.stopped(kIdx) ? "Teleop pair 0 stopped" : "Teleop pair 0 started");
+                    break;
+                case 'h':
+                    for (const auto group : g_joint_groups) {
+                        PrintTeleopStatus(group, teleop.GetTeleopStatus(kIdx, group));
+                    }
                     break;
                 default:
-                    spdlog::warn("Invalid command!");
+                    LogWarn("Invalid command!");
                     PrintCommandMenu();
                     break;
             }
         } catch (const std::exception& e) {
-            spdlog::error("Exception in ConsoleTask: {}", e.what());
+            LogError(std::string("Exception in ConsoleTask: ") + e.what());
             g_running.store(false);
             return;
         }
     }
-    spdlog::info("Console thread exiting.");
+    LogInfo("Console thread exiting.");
     return;
 }
 
@@ -324,6 +451,10 @@ int main(int argc, char* argv[])
         // Create teleop control interface
         flexiv::tdk::TransparentCartesianTeleopLAN tctl({{leader_sn, follower_sn}});
 
+        // Discover every single-arm joint group. Dual-arm robots such as Enlight-LL and MICO
+        // expose ARM_1 and ARM_2; a single-arm robot exposes ARM_1 only.
+        DiscoverJointGroups(*tctl.instances(kIdx).first);
+
         // Run initialization sequence
         tctl.Init();
 
@@ -337,10 +468,10 @@ int main(int argc, char* argv[])
         std::optional<std::thread> pedal_thread;
 
         if (enable_digital_input) {
-            spdlog::info("Starting ReadDigitalInputTask thread.");
+            LogInfo("Starting ReadDigitalInputTask thread.");
             pedal_thread.emplace(ReadDigitalInputTask, std::ref(tctl));
         } else {
-            spdlog::info("ReadDigitalInputTask thread NOT started (-D flag not provided).");
+            LogInfo("ReadDigitalInputTask thread NOT started (-D flag not provided).");
         }
 
         // Wait for threads to finish
@@ -358,7 +489,7 @@ int main(int argc, char* argv[])
         tctl.Stop();
 
     } catch (const std::exception& e) {
-        spdlog::error(e.what());
+        LogError(e.what());
         return 1;
     }
 
