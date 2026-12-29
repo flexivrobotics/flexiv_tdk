@@ -171,6 +171,8 @@ public:
      * wrist singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -181,7 +183,8 @@ public:
     /**
      * @brief [Non-Blocking] Start the teleoperation control loop for current roles (leaders or
      * followers) specified with 'role' in constructor.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init(),
+     * or if the teleoperation control loop is already started.
      * @note Teleop will only work properly when the following conditions are met: a) The control
      * loops of leaders and followers start normally b) WAN connection successfully established and
      * message latency is in valid range. c) Engaged by the leader

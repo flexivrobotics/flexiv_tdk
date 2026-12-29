@@ -96,6 +96,8 @@ public:
      * singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -104,7 +106,8 @@ public:
 
     /**
      * @brief [Non-Blocking] Start the teleoperation control loop for all robot pairs.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init(),
+     * or if the teleoperation control loop is already started.
      * @note Follower robot will only keep following the relative motion of leader robot when
      * teleoperation is started and engaged.
      */
