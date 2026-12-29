@@ -74,6 +74,8 @@ Accurate time sync is critical for teleop over the internet. For WAN teleop, the
 
 Note: This is only required for **WAN** Teleoperation, users can skip this section if only using LAN teleoperation.
 
+#### Ubuntu
+
 1. Install & Start chrony
 
 ```bash
@@ -110,6 +112,40 @@ sleep 5
 sudo chronyc makestep
 ```
 4. Learn more: [Chrony Documentation](https://chrony-project.org/)
+
+#### macOS
+
+Use [ChronyControl](https://www.whatroute.net/chronycontrol.html) to install and run chrony. It disables macOS automatic time setting so that chronyd can discipline the system clock.
+
+1. Install ChronyControl
+
+```bash
+brew install --cask chronycontrol
+open -a ChronyControl
+```
+
+2. Install and start chronyd
+
+In ChronyControl, click the padlock to authenticate, then open **Settings** and run **Install Configuration**, **Install chronyd**, and **Start chronyd**. The clock hub turns green when chronyd is synchronized.
+
+3. Check Sync Accuracy
+
+```bash
+/usr/local/bin/chronyc tracking | grep 'System time\|RMS offset'
+```
+
+Use the same Good / Acceptable / Poor thresholds as Ubuntu. ChronyControl installs `chronyc` to `/usr/local/bin`. If Homebrew `chrony` is also installed, plain `chronyc` may resolve to `/opt/homebrew/bin/chronyc` instead.
+
+4. Force Immediate Sync (if needed)
+
+```bash
+sudo /usr/local/bin/chronyc burst 4/4
+sudo /usr/local/bin/chronyc makestep
+```
+
+These commands must talk to ChronyControl's `chronyd` through `/usr/local/bin/chronyc`. Using Homebrew `chronyc` falls back to a local UDP port, and `burst` / `makestep` then fail with `501 Not authorised`.
+
+After a network change (e.g., Wi-Fi → Ethernet), restart chronyd from ChronyControl **Settings**, wait a few seconds, then run `sudo /usr/local/bin/chronyc makestep`. Both the WAN server and client computers must be synchronized.
 
 ### 4. Enable Real-Time Privileges for Non-root Users
 
