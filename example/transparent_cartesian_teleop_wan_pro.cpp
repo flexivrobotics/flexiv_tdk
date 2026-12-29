@@ -207,9 +207,12 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopWAN& teleop,
     while (g_running.load() && !teleop.fault(kIdx)) {
         try {
             const auto digital_inputs = teleop.digital_inputs(kIdx);
-            const bool engaged = digital_inputs[0];
-            for (const auto group : g_joint_groups) {
-                teleop.Engage(kIdx, group, engaged);
+            // Engage() requires Start(). After Stop() (keyboard 'U'), skip until Start() again.
+            if (!teleop.stopped(kIdx)) {
+                const bool engaged = digital_inputs[0];
+                for (const auto group : g_joint_groups) {
+                    teleop.Engage(kIdx, group, engaged);
+                }
             }
 
             if (gripper.has_value() && digital_inputs.size() > 1) {

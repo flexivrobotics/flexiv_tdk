@@ -393,8 +393,9 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopLAN):
             # digital_inputs for LAN returns tuple (leader_inputs, follower_inputs)
             di_pair = teleop.digital_inputs(kIdx)
             leader_di, follower_di = di_pair
-            # use leader's first DI port as engage/disengage signal
-            if leader_di and len(leader_di) > 0:
+            # use leader's first DI port as engage/disengage signal.
+            # Engage() requires Start(). After Stop() (keyboard 'b'), skip until Start() again.
+            if not teleop.stopped(kIdx) and leader_di and len(leader_di) > 0:
                 engage_state = bool(leader_di[0])
                 for group in g_joint_groups:
                     teleop.Engage(kIdx, group, engage_state)

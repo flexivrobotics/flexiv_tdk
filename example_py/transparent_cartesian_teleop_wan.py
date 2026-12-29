@@ -225,7 +225,8 @@ def read_digital_input_task(teleop: flexivtdk.TransparentCartesianTeleopWAN):
     while not g_stop_event.is_set() and not teleop.fault(kIdx):
         try:
             di_state = teleop.digital_inputs(kIdx)
-            if di_state and len(di_state) > 0:
+            # Engage() requires Start(). After Stop() (keyboard 'U'), skip until Start() again.
+            if not teleop.stopped(kIdx) and di_state and len(di_state) > 0:
                 engage_state = bool(di_state[0])
                 for group in g_joint_groups:
                     teleop.Engage(kIdx, group, engage_state)

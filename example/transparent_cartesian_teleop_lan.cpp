@@ -138,9 +138,12 @@ void ReadDigitalInputTask(flexiv::tdk::TransparentCartesianTeleopLAN& teleop)
 {
     while (g_running.load() && !teleop.any_fault()) {
         try {
-            const bool engaged = teleop.digital_inputs(kIdx).first[0];
-            for (const auto group : g_joint_groups) {
-                teleop.Engage(kIdx, group, engaged);
+            // Engage() requires Start(). After Stop() (keyboard 'b'), skip until Start() again.
+            if (!teleop.stopped(kIdx)) {
+                const bool engaged = teleop.digital_inputs(kIdx).first[0];
+                for (const auto group : g_joint_groups) {
+                    teleop.Engage(kIdx, group, engaged);
+                }
             }
         } catch (const std::exception& e) {
             LogError(std::string("Exception in ReadDigitalInputTask: ") + e.what());
