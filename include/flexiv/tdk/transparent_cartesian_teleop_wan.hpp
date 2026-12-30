@@ -42,7 +42,10 @@ public:
      * @param[in] network_cfg_std Network configuration for TDK Standard Edition. It contains the
      * TCP server/client role, public IPv4 address, listening port, and optional WAN interface
      * whitelist.
-     * @throw std::invalid_argument if the format robot_sn or TCP network configuration is invalid.
+     * @param[in] verbose Whether to print info and warning messages.
+     * @throw std::invalid_argument if the format of robot_sn or TCP network configuration is
+     * invalid, if [role] is not WAN_TELEOP_LEADER or WAN_TELEOP_FOLLOWER, or if the size of
+     * [robot_pairs_sn] exceeds the allowed number.
      * @throw std::runtime_error if error occurred during construction.
      * @throw std::logic_error if one of the connected robots does not have a valid TDK license.
      * @warning This constructor blocks until the connection with the robot is established and
@@ -61,7 +64,10 @@ public:
      * Each pair in the vector represents a pair of bilaterally teleoperated robots.
      * @param[in] role The role in transparent teleoperation over WAN.
      * @param[in] network_cfg_pro Network configuration containing the path to `client.conf`.
-     * @throw std::invalid_argument if the format of robot_sn or network configuration is invalid.
+     * @param[in] verbose Whether to print info and warning messages.
+     * @throw std::invalid_argument if the format of robot_sn or network configuration is invalid,
+     * if [role] is not WAN_TELEOP_LEADER or WAN_TELEOP_FOLLOWER, or if the size of
+     * [robot_pairs_sn] exceeds the allowed number.
      * @throw std::runtime_error if error occurred during construction.
      * @throw std::logic_error if one of the connected robots does not have a TDK professional
      * license.
@@ -122,8 +128,10 @@ public:
     bool fault(unsigned int idx) const;
 
     /**
-     * @brief [Non-blocking] Current reading from all digital input ports (16 on the control box + 2
-     * inside the wrist connector) of the current role in specified robot pair.
+     * @brief [Non-blocking] Current reading from all kIOPorts digital input ports of the current
+     * role in the specified robot pair. Ports are ordered as: 16 on the control box, then the M8
+     * connector of each wrist (2 ports * maximum 2 wrists), then the pogo pin connector of each
+     * wrist (2 ports * maximum 2 wrists).
      * @param[in] idx Index of the robot pair to read from. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
@@ -139,7 +147,7 @@ public:
      * called Stop(); b) the robot became not operational for certain reasons; c) the control mode
      * did not match; d) the network connection between the user's computer and the control box was
      * unstable; e) other possible reasons
-     * @param[in] idx Index of the robot pair to init. This index is the same as the index
+     * @param[in] idx Index of the robot pair to check. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return True: stopped; false: started.
@@ -165,8 +173,8 @@ public:
     //==================================== TELEOP LIFECYCLE ====================================
     /**
      * @brief [Blocking] Get current role ready for teleoperation. The following actions will
-     * happen in sequence: a) enable robot if it's servo off, b) zero force/torque sensors, c) stop
-     * the robot and init teleop control params.
+     * happen in sequence: a) enable robot if it's servo off, b) zero force/torque sensors if
+     * [zero_ft_sensor] is enabled, c) stop the robot and init teleop control params.
      * @param[in] limit_wrist_singular Whether to limit wrist singularity. If twisted towards the
      * wrist singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
@@ -206,13 +214,17 @@ public:
     /**
      * @brief [Blocking] Get current role in specified pair ready for teleoperation. The
      * following actions will happen in sequence: a) enable robot if it's servo off, b) zero
-     * force/torque sensors, c) stop the robot and init teleop control params.
+     * force/torque sensors if [zero_ft_sensor] is enabled, c) stop the robot and init teleop
+     * control params.
      * @param[in] idx Index of the robot pair to init. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @param[in] limit_wrist_singular Whether to limit wrist singularity. If twisted towards the
      * wrist singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -225,8 +237,9 @@ public:
      * @brief [Non-Blocking] Start the teleoperation control loop for the specified robot pair.
      * @param[in] idx Index of the robot pair to start. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
+     * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init() or
-     * InitWithIdx().
+     * InitWithIdx(), or if the teleoperation control loop is already started.
      * @note Teleop will only work properly when the following conditions are met: a) The control
      * loops of leaders and followers start normally b) WAN connection successfully established and
      * message latency is in valid range. c) Engaged by the leader
@@ -239,6 +252,7 @@ public:
      * @param[in] idx Index of the robot pair to stop. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::runtime_error if failed to stop the robots.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
      * @note If users want to control a robot individually, first need to call StopWithIdx() to stop
      * the teleop process. Whenever users want to restart teleop, the restart process should be call
      * InitWithIdx() first and then call StartWithIdx().
@@ -393,7 +407,8 @@ public:
      * @param[in] threshold_ms Maximum acceptable message latency in milliseconds. Default is
      * 200 ms.
      * @throw std::invalid_argument if [idx] is outside the valid range.
-     * @throw std::invalid_argument if input threshold_ms is negative or exceeds 350 milliseconds.
+     * @throw std::invalid_argument if input threshold_ms is not positive or exceeds 350
+     * milliseconds.
      * @warning Setting a very low threshold may lead to frequent disengagements during
      * teleoperation due to normal network latency fluctuations. Setting a very high threshold may
      * compromise the responsiveness of teleoperation.

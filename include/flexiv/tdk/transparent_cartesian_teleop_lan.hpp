@@ -46,8 +46,10 @@ public:
     //========================================= ACCESSORS ==========================================
 
     /**
-     * @brief [Non-blocking] Current reading from all digital input ports (16 on the control box + 2
-     * inside the wrist connector) of the specified robot pair.
+     * @brief [Non-blocking] Current reading from all kIOPorts digital input ports of the specified
+     * robot pair. Ports are ordered as: 16 on the control box, then the M8 connector of each wrist
+     * (2 ports * maximum 2 wrists), then the pogo pin connector of each wrist (2 ports * maximum 2
+     * wrists).
      * @param[in] idx Index of the robot pair to read from. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @return A pair of boolean arrays whose index corresponds to that of the digital input ports
@@ -80,7 +82,7 @@ public:
      * called Stop(); b) the robot became not operational for certain reasons; c) the control mode
      * did not match; d) the network connection between the user's computer and the control box was
      * unstable; e) other possible reasons
-     * @param[in] idx Index of the robot pair to init. This index is the same as the index
+     * @param[in] idx Index of the robot pair to check. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return True: stopped; false: started.
@@ -137,6 +139,8 @@ public:
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
      * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -150,7 +154,8 @@ public:
      * @param[in] idx Index of the robot pair to start. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init()
+     * or InitWithIdx(), or if the teleoperation control loop is already started.
      * @note Follower robot will only keep following the relative motion of leader robot when
      * teleoperation is started and engaged.
      */
@@ -222,7 +227,8 @@ public:
      * Scale factor greater than 1 means that the external force received by the follower robot is
      * amplified, otherwise it will be reduce. Setting scale to zero means no wrench feedback
      * and 1 means 100% transparency. Valid range: [0, kMaxWrenchFeedbackScale]
-     * @throw std::invalid_argument if input scale is outside the valid range.
+     * @throw std::invalid_argument if [idx] is outside the valid range, or if input scale is
+     * outside the valid range.
      * @warning Only when the user ensures that the interaction force between the follower robot
      * and workpiece is very small, such as when operating a very soft object, do they need to
      * set the factor to be greater than 1. Or to use [SetFollowerMaxContactWrench] to limit the
@@ -308,7 +314,8 @@ public:
      * as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group The joint group to set the null-space posture for.
      * @param[in] ref_joint_positions Reference joint positions for the null-space posture control
-     * of both robots in the pair: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad] \f$.
+     * of the specified leader robot: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad]
+     * \f$.
      * @throw std::invalid_argument if [idx] exceeds total number of robot pairs.
      * @throw std::invalid_argument if [ref_joint_positions] contains any value outside joint limits
      * or size of input vector does not match robot DoF.
@@ -335,7 +342,8 @@ public:
      * as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group The joint group to set the null-space posture for.
      * @param[in] ref_joint_positions Reference joint positions for the null-space posture control
-     * of both robots in the pair: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad] \f$.
+     * of the specified follower robot: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad]
+     * \f$.
      * @throw std::invalid_argument if [idx] exceeds total number of robot pairs.
      * @throw std::invalid_argument if [ref_joint_positions] contains any value outside joint limits
      * or size of input vector does not match robot DoF.

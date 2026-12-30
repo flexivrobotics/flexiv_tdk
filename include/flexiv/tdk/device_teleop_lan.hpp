@@ -189,6 +189,8 @@ public:
 
     /**
      * @brief [Non-blocking] Current reading from all kIOPorts digital input ports of the robot.
+     * Ports are ordered as: 16 on the control box, then the M8 connector of each wrist (2 ports *
+     * maximum 2 wrists), then the pogo pin connector of each wrist (2 ports * maximum 2 wrists).
      * @param[in] idx Index of the robot to read from. This index is the same as the index
      * of the constructor parameter [robot_sn_vec].
      * @return Boolean array indexed by digital input port. True: port high; false: port low.

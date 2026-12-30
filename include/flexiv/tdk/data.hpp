@@ -47,11 +47,10 @@ constexpr size_t kMaxRobotPairsNum = 2;
  * enable NAT (network address translation). This is usually enabled by default on modern routers.
  * 2. Note down the private (WAN) IPv4 address assigned to the edge device for TCP server.
  * 3. In the router settings, add TCP port forwarding rule for the IPv4 address noted in step 2. The
- * port number can be set to any unoccupied one. Use this port number as the [listening_port]
- * constructor parameter for BOTH sides of teleoperation.
- * 4. On the edge device for TCP server, open https://whatismyipaddress.com/ and note down its
- * public IPv4 address. Use this address as the [public_ipv4_address] constructor parameter for BOTH
+ * port number can be set to any unoccupied one. Use this port number as [listening_port] for BOTH
  * sides of teleoperation.
+ * 4. On the edge device for TCP server, open https://whatismyipaddress.com/ and note down its
+ * public IPv4 address. Use this address as [public_ipv4_address] for BOTH sides of teleoperation.
  * @note All messages are transmitted in plaintext over TCP and message latency is highly dependent
  * on the quality of the user network connection.
  *
@@ -200,7 +199,8 @@ public:
     }
 
     /**
-     * @brief Thread-safe zero function: set all data to 0.
+     * @brief Thread-safe zero function: set velocity and acceleration to 0, and pose to the world
+     * origin with the identity quaternion [0, 0, 0, 1, 0, 0, 0].
      */
     void zero()
     {
