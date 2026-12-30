@@ -14,7 +14,10 @@ if [ ! -d flexiv_rdk ] ; then
   git clone https://github.com/flexivrobotics/flexiv_rdk.git --depth 1 --branch $GIT_TAG
   cd flexiv_rdk
 else
-  cd flexiv_rdk && git fetch --depth 1 origin $GIT_TAG && git checkout $GIT_TAG
+  cd flexiv_rdk
+  # A shallow clone of an older release may only track its original tag.
+  git fetch --depth 1 origin tag "$GIT_TAG"
+  git checkout --detach "refs/tags/$GIT_TAG"
 fi
 
 # Save path to flexiv_rdk root
