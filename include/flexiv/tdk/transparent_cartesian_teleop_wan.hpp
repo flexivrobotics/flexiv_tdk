@@ -12,32 +12,43 @@
 namespace flexiv {
 namespace tdk {
 
-using namespace rdk;
-
 /**
  * @brief Teleoperation control interface that represents leader or follower robots in transparent
- * teleoperation over WAN.
+ * teleoperation over WAN. Two networking editions are supported:
+ * - Standard Edition ([NetworkCfgStd]): the two sides connect directly to each other via TCP. One
+ *   side needs a public IP address and port forwarding.
+ * - Professional Edition ([NetworkCfgPro]): both sides connect to TDK Server, which routes
+ *   messages between them. Messages are encrypted and authenticated. No public IP address or port
+ *   forwarding is required; each side only needs Internet access.
+ * @note In the documentation of this class, "WAN connection" refers to the communication link
+ * between the two sides of teleoperation, and "message latency" refers to the end-to-end latency
+ * of messages received from the other side over this link.
  * @note In the documentation of this class, "leader robot" refers to the robot that is operated by
  * a human during teleoperation; "follower robot" refers to the robot that interacts with
  * workpieces.
+ * @note Leader and follower must be upgraded together. Each WAN message carries a protocol
+ * version. If the two sides differ, neither side applies the peer's wrench or engage, both
+ * report the mismatch, and the peer is reported as not connected.
  */
-class TransparentCartesianTeleopWAN
+class TDK_API TransparentCartesianTeleopWAN
 {
 public:
     /**
      * @brief [Blocking] Create an instance of the control interface using TDK Standard Edition
-     * TCP peer-to-peer networking.
+     * TCP peer-to-peer networking. All robot pairs in this instance share one TCP session;
+     * each pair and joint group uses its own topics.
      * @param[in] robot_pairs_sn Serial number of all leader-follower pairs to run teleoperation on.
      * Each pair in the vector represents a pair of bilaterally teleoperated robots.
      * @param[in] role The role in transparent teleoperation over WAN.
      * @param[in] network_cfg_std Network configuration for TDK Standard Edition. It contains the
      * TCP server/client role, public IPv4 address, listening port, and optional WAN interface
      * whitelist.
-     * @throw std::invalid_argument if the format robot_sn or TCP network configuration is invalid.
+     * @param[in] verbose Whether to print info and warning messages.
+     * @throw std::invalid_argument if the format of robot_sn or TCP network configuration is
+     * invalid, if [role] is not WAN_TELEOP_LEADER or WAN_TELEOP_FOLLOWER, or if the size of
+     * [robot_pairs_sn] exceeds the allowed number.
      * @throw std::runtime_error if error occurred during construction.
-     * @throw std::logic_error if one of the connected robots does not have a valid TDK license; or
-     * the version of this TDK library is incompatible with one of the connected robots; or model of
-     * any connected robot is not supported; or there are multiple instantiated TDK objects.
+     * @throw std::logic_error if one of the connected robots does not have a valid TDK license.
      * @warning This constructor blocks until the connection with the robot is established and
      * initialization sequence is successfully finished. It does not wait for the WAN connection to
      * be established.
@@ -46,25 +57,52 @@ public:
         const std::vector<std::pair<std::string, std::string>>& robot_pairs_sn,
         flexiv::tdk::Role role, const NetworkCfgStd& network_cfg_std, bool verbose = true);
 
+    /**
+     * @brief [Blocking] Create an instance of the control interface using TDK Professional
+     * Edition networking, where both sides connect through TDK Server using the credential file
+     * delivered with the TDK Server deployment.
+     * @param[in] robot_pairs_sn Serial number of all leader-follower pairs to run teleoperation on.
+     * Each pair in the vector represents a pair of bilaterally teleoperated robots.
+     * @param[in] role The role in transparent teleoperation over WAN.
+     * @param[in] network_cfg_pro Network configuration containing the path to `client.conf`.
+     * @param[in] verbose Whether to print info and warning messages.
+     * @throw std::invalid_argument if the format of robot_sn or network configuration is invalid,
+     * if [role] is not WAN_TELEOP_LEADER or WAN_TELEOP_FOLLOWER, or if the size of
+     * [robot_pairs_sn] exceeds the allowed number.
+     * @throw std::runtime_error if error occurred during construction.
+     * @throw std::logic_error if one of the connected robots does not have a TDK professional
+     * license.
+     * @warning This constructor blocks until the connection with the robot is established and
+     * initialization sequence is successfully finished. It does not wait for the WAN connection to
+     * be established.
+     */
+    TransparentCartesianTeleopWAN(
+        const std::vector<std::pair<std::string, std::string>>& robot_pairs_sn,
+        flexiv::tdk::Role role, const NetworkCfgPro& network_cfg_pro, bool verbose = true);
+
     virtual ~TransparentCartesianTeleopWAN();
 
     //========================================= ACCESSORS ==========================================
     /**
-     * @brief Non-blocking check of TCP connection status and average message latency.
+     * @brief Non-blocking check of WAN connection status and average message latency.
      *
-     * Estimates the average TCP message latency (in milliseconds) using an internal
-     * sliding-window filter to suppress transient spikes. The computed value is
-     * returned via [latency_ms].
+     * Estimates the average message latency (in milliseconds) using an internal sliding-window
+     * filter to suppress transient spikes. The computed value is returned via [latency_ms].
+     * When a robot pair has more than one arm, [latency_ms] is the worst reading among them.
      *
      * Interpretation of return value and latency:
-     * - **Not connected:** [latency_ms] is a very large positive value. Returns false.
+     * - **Not connected:** No message has been received from the peer yet, or none for more
+     *   than 1 s. [latency_ms] is a very large positive value. Returns false.
      * - **Connected:** [latency_ms] ∈ [0, threshold_ms]. Returns true.
      *   The default threshold is 200 ms and can be modified via SetTeleopLatencyLimit().
+     * - **Over limit:** Messages arrive later than threshold_ms, or none has arrived for more
+     *   than threshold_ms (in which case [latency_ms] is at least the time since the last
+     *   message). Returns false.
      * - **Clock mismatch:** [latency_ms] is negative. Returns false.
      *   Ensure both computers synchronize system time (e.g., using chrony).
      *
      * @param[in]  idx         Index of the robot pair corresponding to [robot_pairs_sn].
-     * @param[out] latency_ms  Estimated average TCP message latency in milliseconds.
+     * @param[out] latency_ms  Estimated average message latency in milliseconds.
      *
      * @return True if the connection is established and latency is within
      *         [0, threshold_ms]; otherwise false.
@@ -74,8 +112,8 @@ public:
      * @warning
      * - Latency > 200 ms indicates poor connection quality and may cause delayed feedback
      *   or command execution.
-     * - If latency exceeds threshold_ms, teleoperation is disengaged and follower robots
-     *   hold their pose until latency returns to a valid range.
+     * - If latency exceeds threshold_ms, or is negative (clock mismatch), teleoperation is
+     *   disengaged and follower robots hold their pose until latency returns to a valid range.
      *
      * @see SetTeleopLatencyLimit()
      */
@@ -91,8 +129,10 @@ public:
     bool fault(unsigned int idx) const;
 
     /**
-     * @brief [Non-blocking] Current reading from all digital input ports (16 on the control box + 2
-     * inside the wrist connector) of the current role in specified robot pair.
+     * @brief [Non-blocking] Current reading from all kIOPorts digital input ports of the current
+     * role in the specified robot pair. Ports are ordered as: 16 on the control box, then the M8
+     * connector of each wrist (2 ports * maximum 2 wrists), then the pogo pin connector of each
+     * wrist (2 ports * maximum 2 wrists).
      * @param[in] idx Index of the robot pair to read from. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
@@ -108,22 +148,40 @@ public:
      * called Stop(); b) the robot became not operational for certain reasons; c) the control mode
      * did not match; d) the network connection between the user's computer and the control box was
      * unstable; e) other possible reasons
-     * @param[in] idx Index of the robot pair to init. This index is the same as the index
+     * @param[in] idx Index of the robot pair to check. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return True: stopped; false: started.
      */
     bool stopped(unsigned int idx) const;
 
+    /**
+     * @brief [Non-blocking] Role of this teleop instance.
+     * @return Role of this instance: WAN_TELEOP_LEADER or WAN_TELEOP_FOLLOWER.
+     */
+    flexiv::tdk::Role role() const;
+
+    /**
+     * @brief [Non-blocking] Serial number pair {leader_sn, follower_sn} of the specified robot
+     * pair.
+     * @param[in] idx Index of the robot pair. This index is the same as the index of the
+     * constructor parameter [robot_pairs_sn].
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @return Serial number pair {leader_sn, follower_sn} of the specified robot pair.
+     */
+    std::pair<std::string, std::string> robot_pair_sn(unsigned int idx) const;
+
     //==================================== TELEOP LIFECYCLE ====================================
     /**
      * @brief [Blocking] Get current role ready for teleoperation. The following actions will
-     * happen in sequence: a) enable robot if it's servo off, b) zero force/torque sensors, c) stop
-     * the robot and init teleop control params.
+     * happen in sequence: a) enable robot if it's servo off, b) zero force/torque sensors if
+     * [zero_ft_sensor] is enabled, c) stop the robot and init teleop control params.
      * @param[in] limit_wrist_singular Whether to limit wrist singularity. If twisted towards the
      * wrist singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -134,9 +192,10 @@ public:
     /**
      * @brief [Non-Blocking] Start the teleoperation control loop for current roles (leaders or
      * followers) specified with 'role' in constructor.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init(),
+     * or if the teleoperation control loop is already started.
      * @note Teleop will only work properly when the following conditions are met: a) The control
-     * loops of leaders and followers start normally b) TCP connection successfully established and
+     * loops of leaders and followers start normally b) WAN connection successfully established and
      * message latency is in valid range. c) Engaged by the leader
      */
     void Start();
@@ -156,13 +215,17 @@ public:
     /**
      * @brief [Blocking] Get current role in specified pair ready for teleoperation. The
      * following actions will happen in sequence: a) enable robot if it's servo off, b) zero
-     * force/torque sensors, c) stop the robot and init teleop control params.
+     * force/torque sensors if [zero_ft_sensor] is enabled, c) stop the robot and init teleop
+     * control params.
      * @param[in] idx Index of the robot pair to init. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @param[in] limit_wrist_singular Whether to limit wrist singularity. If twisted towards the
      * wrist singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -175,10 +238,11 @@ public:
      * @brief [Non-Blocking] Start the teleoperation control loop for the specified robot pair.
      * @param[in] idx Index of the robot pair to start. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
+     * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init() or
-     * InitWithIdx().
+     * InitWithIdx(), or if the teleoperation control loop is already started.
      * @note Teleop will only work properly when the following conditions are met: a) The control
-     * loops of leaders and followers start normally b) TCP connection successfully established and
+     * loops of leaders and followers start normally b) WAN connection successfully established and
      * message latency is in valid range. c) Engaged by the leader
      */
     void StartWithIdx(unsigned int idx);
@@ -189,6 +253,7 @@ public:
      * @param[in] idx Index of the robot pair to stop. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::runtime_error if failed to stop the robots.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
      * @note If users want to control a robot individually, first need to call StopWithIdx() to stop
      * the teleop process. Whenever users want to restart teleop, the restart process should be call
      * InitWithIdx() first and then call StartWithIdx().
@@ -215,7 +280,7 @@ public:
      * not initialized as leader robot.
      * @note The teleoperation will keep disengaged by default.
      */
-    void Engage(unsigned int idx, JointGroup group, bool engaged);
+    void Engage(unsigned int idx, rdk::JointGroup group, bool engaged);
 
     /**
      * @brief [Blocking] Set reference joint positions used in the robot's null-space posture
@@ -241,13 +306,13 @@ public:
      * Cartesian motion-force control task.
      */
     void SetNullSpacePosture(
-        unsigned int idx, JointGroup group, const std::vector<double>& ref_joint_positions);
+        unsigned int idx, rdk::JointGroup group, const std::vector<double>& ref_joint_positions);
 
     /**
-     * @brief [Non-blocking] Set maximum contact wrench for the current role in the robot pairs. The
+     * @brief [Blocking] Set maximum contact wrench for the current role in the robot pairs. The
      * controller will regulate its output to maintain contact wrench (force and moment) with the
      * environment under the set values.
-     * @param[in] idx Index of the robot pair to set null-space posture for current role. This index
+     * @param[in] idx Index of the robot pair to set max contact wrench for current role. This index
      * is the same as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group Joint group of the robot to set maximum contact wrench for.
      * @param[in] max_wrench Maximum contact wrench (force and moment): \f$ F_max \in \mathbb{R}^{6
@@ -257,9 +322,11 @@ public:
      * @throw std::invalid_argument if [max_wrench] contains any negative value.
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if teleop is not initialized.
+     * @note Set the maximum contact wrench again after teleoperation restarts. Restart with
+     * Stop() then Init() and Start(), or StopWithIdx() then InitWithIdx() and StartWithIdx().
      */
     void SetMaxContactWrench(
-        unsigned int idx, JointGroup group, const std::array<double, kCartDoF>& max_wrench);
+        unsigned int idx, rdk::JointGroup group, const std::array<double, kCartDoF>& max_wrench);
 
     /**
      * @brief [Non-blocking] Set the leader robot axis locking command.
@@ -271,7 +338,7 @@ public:
      * @param[in] cmd User input command to lock the motion of the specified axis in the reference
      * coordinate.
      */
-    void SetAxisLockCmd(unsigned int idx, JointGroup group, const AxisLock& cmd);
+    void SetAxisLockCmd(unsigned int idx, rdk::JointGroup group, const AxisLock& cmd);
 
     /**
      * @brief [Non-blocking] Get the leader robot axis locking status
@@ -282,7 +349,7 @@ public:
      * @throw std::logic_error if this teleop instance is not initialized as leader robot.
      * @param[out] data Current axis locking state of leader robot.
      */
-    void GetAxisLockState(unsigned int idx, JointGroup group, AxisLock& data);
+    void GetAxisLockState(unsigned int idx, rdk::JointGroup group, AxisLock& data);
 
     /**
      * @brief [Non-blocking] Get the leader robot axis locking status
@@ -295,19 +362,54 @@ public:
      * memory allocation and data copying are performed.
      * @return AxisLock
      */
-    AxisLock GetAxisLockState(unsigned int idx, JointGroup group);
+    AxisLock GetAxisLockState(unsigned int idx, rdk::JointGroup group);
 
     /**
-     * @brief [Non-blocking] Set the maximum acceptable TCP message latency for teleoperation.
-     * If the measured latency exceeds this threshold, teleoperation will be disengaged, and
-     * follower robots will hold their pose until incoming message latency is back within the
-     * acceptable range.
+     * @brief [Non-blocking] Query why teleoperation is restricted, paused, or stopped, and
+     * what the operator should do next.
+     *
+     * Covers joint limits, singularities, high joint velocity,
+     * high network latency (forced disengage), peer disconnect, clock mismatch
+     * (forced disengage when measured latency is negative), robot
+     * fault, and control-mode mismatch. [status.primary] is the issue the host should
+     * show first; [status.issues] lists every condition that is active right now.
+     *
+     * @param[in] idx Index of the robot pair. This index is the same as the index of the
+     * constructor parameter [robot_pairs_sn].
+     * @param[in] group Joint group of the robot pair to query.
+     * @param[out] status Snapshot of teleoperation health and operator-facing advice.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @see TeleopStatus
+     * @see TeleopIssue
+     */
+    void GetTeleopStatus(unsigned int idx, rdk::JointGroup group, TeleopStatus& status) const;
+
+    /**
+     * @brief [Non-blocking] Query why teleoperation is restricted, paused, or stopped.
+     * @param[in] idx Index of the robot pair. This index is the same as the index of the
+     * constructor parameter [robot_pairs_sn].
+     * @param[in] group Joint group of the robot pair to query.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @warning This overload is less efficient than the other one as additional runtime
+     * memory allocation and data copying are performed.
+     * @return TeleopStatus
+     * @see GetTeleopStatus(unsigned int, rdk::JointGroup, TeleopStatus&)
+     */
+    TeleopStatus GetTeleopStatus(unsigned int idx, rdk::JointGroup group) const;
+
+    /**
+     * @brief [Non-blocking] Set the maximum acceptable message latency over the WAN connection
+     * for teleoperation.
+     * If the measured latency exceeds this threshold or is negative (clock mismatch),
+     * teleoperation will be disengaged, and follower robots will hold their pose until
+     * incoming message latency is back within the acceptable range.
      * @param[in] idx Index of the robot pair. This corresponds to the index of the constructor
      * parameter [robot_pairs_sn].
-     * @param[in] threshold_ms Maximum acceptable TCP message latency in milliseconds. Default is
+     * @param[in] threshold_ms Maximum acceptable message latency in milliseconds. Default is
      * 200 ms.
      * @throw std::invalid_argument if [idx] is outside the valid range.
-     * @throw std::invalid_argument if input threshold_ms is negative or exceeds 350 milliseconds.
+     * @throw std::invalid_argument if input threshold_ms is not positive or exceeds 350
+     * milliseconds.
      * @warning Setting a very low threshold may lead to frequent disengagements during
      * teleoperation due to normal network latency fluctuations. Setting a very high threshold may
      * compromise the responsiveness of teleoperation.
@@ -322,7 +424,9 @@ public:
      * @param[in] timeout_sec Maximum time in seconds to wait for the fault to be successfully
      * cleared. Normally, a minor fault should take no more than 3 seconds to clear, and a critical
      * fault should take no more than 30 seconds to clear.
-     * @return True: successfully cleared fault; false: failed to clear fault.
+     * @return One element per robot pair for the robot of the current role, true: successfully
+     * cleared fault; false: failed to clear fault. The order is the same as the constructor
+     * parameter [robot_pairs_sn].
      * @throw std::runtime_error if failed to deliver the request to the connected robot.
      * @note This function blocks until the fault is successfully cleared or [timeout_sec] has
      * elapsed.
@@ -338,10 +442,10 @@ public:
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return Pointer to rdk::Robot instance.
      */
-    std::shared_ptr<Robot> instance(unsigned int idx) const;
+    std::shared_ptr<rdk::Robot> instance(unsigned int idx) const;
 
 private:
-    class Impl;
+    class TDK_HIDDEN Impl;
     std::unique_ptr<Impl> pimpl_;
 };
 

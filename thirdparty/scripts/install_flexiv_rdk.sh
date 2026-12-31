@@ -3,7 +3,7 @@ set -e
 echo "Installing flexiv_rdk"
 
 # Use a specific version
-GIT_TAG=v2.1
+GIT_TAG=v2.2
 
 # Get install directory and number of parallel build jobs as script arguments
 INSTALL_DIR=$1
@@ -14,7 +14,10 @@ if [ ! -d flexiv_rdk ] ; then
   git clone https://github.com/flexivrobotics/flexiv_rdk.git --depth 1 --branch $GIT_TAG
   cd flexiv_rdk
 else
-  cd flexiv_rdk && git fetch --depth 1 origin $GIT_TAG && git checkout $GIT_TAG
+  cd flexiv_rdk
+  # A shallow clone of an older release may only track its original tag.
+  git fetch --depth 1 origin tag "$GIT_TAG"
+  git checkout --detach "refs/tags/$GIT_TAG"
 fi
 
 # Save path to flexiv_rdk root

@@ -12,8 +12,6 @@
 namespace flexiv {
 namespace tdk {
 
-using namespace rdk;
-
 /**
  * @brief Teleoperation control interface to run Cartesian-space teleoperation for one or more pairs
  * of robots connected to the same LAN.  It performs synchronized, force guided real-time motions
@@ -22,7 +20,7 @@ using namespace rdk;
  * a human during teleoperation; "follower robot" refers to the robot that interacts with
  * workpieces.
  */
-class TransparentCartesianTeleopLAN
+class TDK_API TransparentCartesianTeleopLAN
 {
 public:
     /**
@@ -37,9 +35,7 @@ public:
      * @throw std::invalid_argument if the format of any element in [robot_pairs_sn] is invalid; or
      * the size of [robot_pairs_sn] exceeds the allowed number.
      * @throw std::runtime_error if error occurred during construction.
-     * @throw std::logic_error if one of the connected robots does not have a valid TDK license; or
-     * the version of this TDK library is incompatible with one of the connected robots; or model of
-     * any connected robot is not supported; or there are multiple instantiated TDK objects.
+     * @throw std::logic_error if one of the connected robots does not have a valid TDK license.
      * @warning This constructor blocks until the initialization sequence is successfully finished
      * and connection with all robots is established.
      */
@@ -50,8 +46,10 @@ public:
     //========================================= ACCESSORS ==========================================
 
     /**
-     * @brief [Non-blocking] Current reading from all digital input ports (16 on the control box + 2
-     * inside the wrist connector) of the specified robot pair.
+     * @brief [Non-blocking] Current reading from all kIOPorts digital input ports of the specified
+     * robot pair. Ports are ordered as: 16 on the control box, then the M8 connector of each wrist
+     * (2 ports * maximum 2 wrists), then the pogo pin connector of each wrist (2 ports * maximum 2
+     * wrists).
      * @param[in] idx Index of the robot pair to read from. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @return A pair of boolean arrays whose index corresponds to that of the digital input ports
@@ -84,7 +82,7 @@ public:
      * called Stop(); b) the robot became not operational for certain reasons; c) the control mode
      * did not match; d) the network connection between the user's computer and the control box was
      * unstable; e) other possible reasons
-     * @param[in] idx Index of the robot pair to init. This index is the same as the index
+     * @param[in] idx Index of the robot pair to check. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return True: stopped; false: started.
@@ -100,6 +98,8 @@ public:
      * singularity zone, it may cause the robot to report error.
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -108,7 +108,8 @@ public:
 
     /**
      * @brief [Non-Blocking] Start the teleoperation control loop for all robot pairs.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init(),
+     * or if the teleoperation control loop is already started.
      * @note Follower robot will only keep following the relative motion of leader robot when
      * teleoperation is started and engaged.
      */
@@ -138,6 +139,8 @@ public:
      * @param [in] zero_ft_sensor Whether to calibrate force/torque sensor.
      * @throw std::runtime_error if the initialization sequence failed.
      * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @throw std::logic_error if the teleoperation control loop is still started. Call Stop()
+     * first.
      * @note This function blocks until the initialization sequence is finished.
      * @warning This process involves sensor zeroing, please make sure the robot is not in contact
      * with anything during the process.
@@ -151,7 +154,8 @@ public:
      * @param[in] idx Index of the robot pair to start. This index is the same as the index
      * of the constructor parameter [robot_pairs_sn].
      * @throw std::invalid_argument if [idx] is outside the valid range.
-     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init().
+     * @throw std::logic_error if initialization sequence hasn't been triggered yet using Init()
+     * or InitWithIdx(), or if the teleoperation control loop is already started.
      * @note Follower robot will only keep following the relative motion of leader robot when
      * teleoperation is started and engaged.
      */
@@ -189,7 +193,7 @@ public:
      * @throw std::logic_error if the teleoperation control loop is not started.
      * @note The teleop will keep disengaged by default.
      */
-    void Engage(unsigned int idx, JointGroup group, bool engaged);
+    void Engage(unsigned int idx, rdk::JointGroup group, bool engaged);
 
     /**
      * @brief [Non-blocking] Set the repulsive force in World or Tcp frame of the follower robot.
@@ -208,10 +212,10 @@ public:
      * @warning Overlarge or discontinuous force can cause the robot to report errors. Please use
      * this interface carefully. To use this API, users should possess robot programming
      * capabilities.
-     * @see SetLocalAxisLockCmd
-     * @see GetLocalAxisLockState
+     * @see SetAxisLockCmd
+     * @see GetAxisLockState
      */
-    void SetRepulsiveForce(unsigned int idx, JointGroup group,
+    void SetRepulsiveForce(unsigned int idx, rdk::JointGroup group,
         const std::array<double, 3>& repulsive_force, bool in_world = true);
 
     /**
@@ -223,7 +227,8 @@ public:
      * Scale factor greater than 1 means that the external force received by the follower robot is
      * amplified, otherwise it will be reduce. Setting scale to zero means no wrench feedback
      * and 1 means 100% transparency. Valid range: [0, kMaxWrenchFeedbackScale]
-     * @throw std::invalid_argument if input scale is outside the valid range.
+     * @throw std::invalid_argument if [idx] is outside the valid range, or if input scale is
+     * outside the valid range.
      * @warning Only when the user ensures that the interaction force between the follower robot
      * and workpiece is very small, such as when operating a very soft object, do they need to
      * set the factor to be greater than 1. Or to use [SetFollowerMaxContactWrench] to limit the
@@ -233,7 +238,7 @@ public:
      * @see SetFollowerMaxContactWrench
      * @see kMaxWrenchFeedbackScale
      */
-    void SetWrenchFeedbackScalingFactor(unsigned int idx, JointGroup group, double factor = 1.0);
+    void SetWrenchFeedbackScalingFactor(unsigned int idx, rdk::JointGroup group, double factor = 1.0);
 
     /**
      * @brief [Non-blocking] Set the leader robot axis locking command.
@@ -244,7 +249,7 @@ public:
      * @param[in] cmd User input command to lock the motion of the specified axis in the reference
      * coordinate.
      */
-    void SetAxisLockCmd(unsigned int idx, JointGroup group, const AxisLock& cmd);
+    void SetAxisLockCmd(unsigned int idx, rdk::JointGroup group, const AxisLock& cmd);
 
     /**
      * @brief [Non-blocking] Get the leader robot axis locking status
@@ -254,7 +259,7 @@ public:
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @param[out] data Current axis locking state of leader robot.
      */
-    void GetAxisLockState(unsigned int idx, JointGroup group, AxisLock& data);
+    void GetAxisLockState(unsigned int idx, rdk::JointGroup group, AxisLock& data);
 
     /**
      * @brief [Non-blocking] Get the leader robot axis locking status
@@ -266,7 +271,39 @@ public:
      * memory allocation and data copying are performed.
      * @return AxisLock
      */
-    AxisLock GetAxisLockState(unsigned int idx, JointGroup group);
+    AxisLock GetAxisLockState(unsigned int idx, rdk::JointGroup group);
+
+    /**
+     * @brief [Non-blocking] Query why teleoperation is restricted, paused, or stopped, and
+     * what the operator should do next.
+     *
+     * Covers joint limits, singularities, high joint velocity,
+     * robot fault, and control-mode mismatch on both the leader and the follower.
+     * [status.primary] is the issue the host should show first; [status.issues] lists
+     * every condition that is active right now.
+     *
+     * @param[in] idx Index of the robot pair. This index is the same as the index of the
+     * constructor parameter [robot_pairs_sn].
+     * @param[in] group Joint group of the robot pair to query.
+     * @param[out] status Snapshot of teleoperation health and operator-facing advice.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @see TeleopStatus
+     * @see TeleopIssue
+     */
+    void GetTeleopStatus(unsigned int idx, rdk::JointGroup group, TeleopStatus& status) const;
+
+    /**
+     * @brief [Non-blocking] Query why teleoperation is restricted, paused, or stopped.
+     * @param[in] idx Index of the robot pair. This index is the same as the index of the
+     * constructor parameter [robot_pairs_sn].
+     * @param[in] group Joint group of the robot pair to query.
+     * @throw std::invalid_argument if [idx] is outside the valid range.
+     * @warning This overload is less efficient than the other one as additional runtime
+     * memory allocation and data copying are performed.
+     * @return TeleopStatus
+     * @see GetTeleopStatus(unsigned int, rdk::JointGroup, TeleopStatus&)
+     */
+    TeleopStatus GetTeleopStatus(unsigned int idx, rdk::JointGroup group) const;
 
     /**
      * @brief [Blocking] Set reference joint positions used in the robot's null-space posture
@@ -277,7 +314,8 @@ public:
      * as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group The joint group to set the null-space posture for.
      * @param[in] ref_joint_positions Reference joint positions for the null-space posture control
-     * of both robots in the pair: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad] \f$.
+     * of the specified leader robot: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad]
+     * \f$.
      * @throw std::invalid_argument if [idx] exceeds total number of robot pairs.
      * @throw std::invalid_argument if [ref_joint_positions] contains any value outside joint limits
      * or size of input vector does not match robot DoF.
@@ -293,7 +331,7 @@ public:
      * Cartesian motion-force control task.
      */
     void SetLeaderNullSpacePosture(
-        unsigned int idx, JointGroup group, const std::vector<double>& ref_joint_positions);
+        unsigned int idx, rdk::JointGroup group, const std::vector<double>& ref_joint_positions);
 
     /**
      * @brief [Blocking] Set reference joint positions used in the robot's null-space posture
@@ -304,7 +342,8 @@ public:
      * as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group The joint group to set the null-space posture for.
      * @param[in] ref_joint_positions Reference joint positions for the null-space posture control
-     * of both robots in the pair: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad] \f$.
+     * of the specified follower robot: \f$ q_{ns} \in \mathbb{R}^{n \times 1} \f$. Unit: \f$ [rad]
+     * \f$.
      * @throw std::invalid_argument if [idx] exceeds total number of robot pairs.
      * @throw std::invalid_argument if [ref_joint_positions] contains any value outside joint limits
      * or size of input vector does not match robot DoF.
@@ -320,10 +359,10 @@ public:
      * Cartesian motion-force control task.
      */
     void SetFollowerNullSpacePosture(
-        unsigned int idx, JointGroup group, const std::vector<double>& ref_joint_positions);
+        unsigned int idx, rdk::JointGroup group, const std::vector<double>& ref_joint_positions);
 
     /**
-     * @brief [Non-blocking] Set maximum contact wrench for the follower robot of specified robot
+     * @brief [Blocking] Set maximum contact wrench for the follower robot of specified robot
      * pair. The controller will regulate its output to maintain contact wrench (force and moment)
      * with the environment under the set values.
      * @param[in] idx Index of the robot pair to set max contact wrench for. This index is the same
@@ -336,12 +375,14 @@ public:
      * @throw std::invalid_argument if [max_wrench] contains any negative value.
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if teleop is not initialized.
+     * @note Set the maximum contact wrench again after teleoperation restarts. Restart with
+     * Stop() then Init() and Start(), or StopWithIdx() then InitWithIdx() and StartWithIdx().
      */
     void SetFollowerMaxContactWrench(
-        unsigned int idx, JointGroup group, const std::array<double, kCartDoF>& max_wrench);
+        unsigned int idx, rdk::JointGroup group, const std::array<double, kCartDoF>& max_wrench);
 
     /**
-     * @brief [Non-blocking] Set maximum contact wrench for the leader robot of specified robot
+     * @brief [Blocking] Set maximum contact wrench for the leader robot of specified robot
      * pair. The controller will regulate its output to maintain contact wrench (force and moment)
      * with the environment under the set values.
      * @param[in] idx Index of the robot pair to set max contact wrench for. This index is the same
@@ -354,9 +395,11 @@ public:
      * @throw std::invalid_argument if [max_wrench] contains any negative value.
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @throw std::logic_error if teleop is not initialized.
+     * @note Set the maximum contact wrench again after teleoperation restarts. Restart with
+     * Stop() then Init() and Start(), or StopWithIdx() then InitWithIdx() and StartWithIdx().
      */
     void SetLeaderMaxContactWrench(
-        unsigned int idx, JointGroup group, const std::array<double, kCartDoF>& max_wrench);
+        unsigned int idx, rdk::JointGroup group, const std::array<double, kCartDoF>& max_wrench);
 
     /**
      * @brief [Blocking] Set stiffness of the Cartesian motion controller of the follower robot in
@@ -364,10 +407,8 @@ public:
      * @param[in] idx Index of the robot pair to set Cartesian stiffness for. This index is the same
      * as the index of the constructor parameter [robot_pairs_sn].
      * @param[in] group The joint group to set the Cartesian stiffness for.
-     * @param[in] stiff_scale A scale ratio to default Cartesian motion stiffness: \f$ K_x \in
-     * \mathbb{R}^{6 \times 1} \f$. Consists of \f$ \mathbb{R}^{3 \times 1} \f$ linear stiffness and
-     * \f$ \mathbb{R}^{3 \times 1} \f$ angular stiffness: \f$ [k_x, k_y, k_z, k_{Rx}, k_{Ry},
-     * k_{Rz}]^T \f$. Valid range: [0, 1]. Unit: \f$ [N/m]:[Nm/rad] \f$.
+     * @param[in] stiff_scale A scale ratio applied to all 6 axes of the default Cartesian motion
+     * stiffness \f$ K_x \in \mathbb{R}^{6 \times 1} \f$. Valid range: [0, 1].
      * @throw std::invalid_argument if outside the valid range.
      * @throw std::logic_error if teleop is not initialized.
      * @note Generally, the user does not need to adjust the stiffness of the follower robot. In
@@ -376,7 +417,7 @@ public:
      * application.
      * @note This function blocks until the request is successfully delivered.
      */
-    void SetFollowerCartStiff(unsigned int idx, JointGroup group, double stiff_scale);
+    void SetFollowerCartStiff(unsigned int idx, rdk::JointGroup group, double stiff_scale);
 
     /**
      * @brief [Blocking] Set stiffness of the follower robot's Cartesian motion controller.
@@ -396,7 +437,7 @@ public:
      * @note This function blocks until the request is successfully delivered.
      */
     void SetFollowerCartStiff(
-        unsigned int idx, JointGroup group, const std::array<double, kCartDoF>& K_x);
+        unsigned int idx, rdk::JointGroup group, const std::array<double, kCartDoF>& K_x);
 
     //======================================= SYSTEM CONTROL =======================================
     /**
@@ -404,7 +445,6 @@ public:
      * @param[in] timeout_sec Maximum time in seconds to wait for the fault to be successfully
      * cleared. Normally, a minor fault should take no more than 3 seconds to clear, and a critical
      * fault should take no more than 30 seconds to clear.
-     * @return True: successfully cleared fault; false: failed to clear fault.
      * @return For each element in the pair vector, true: successfully cleared fault or no fault for
      * this robot, false: failed to clear fault for this robot. The pattern of the pair vector is
      * the same as the constructor parameter [robot_pairs_sn].
@@ -423,10 +463,10 @@ public:
      * @throw std::invalid_argument if [idx] is outside the valid range.
      * @return Respective pointers to rdk::Robot instances.
      */
-    std::pair<std::shared_ptr<Robot>, std::shared_ptr<Robot>> instances(unsigned int idx) const;
+    std::pair<std::shared_ptr<rdk::Robot>, std::shared_ptr<rdk::Robot>> instances(unsigned int idx) const;
 
 private:
-    class Impl;
+    class TDK_HIDDEN Impl;
     std::unique_ptr<Impl> pimpl_;
 };
 
