@@ -1017,9 +1017,19 @@ cmake .. -DCMAKE_PREFIX_PATH=~/tdk_install
 cmake --build . --config Release -j 4
 </code></pre>
 <h2 id="6-run-examples">6) Run examples<a class="headerlink" href="#6-run-examples" title="Permanent link">&para;</a></h2>
+<p>CMake records the install <code>lib</code> directory in the example's rpath at link time, so Linux and macOS can run the binary directly:</p>
 <pre><code class="language-bash">cd flexiv_tdk/example/build
-sudo ./&lt;program_name&gt; [arguments]
+./&lt;program_name&gt; [arguments]
 </code></pre>
+<p><code>LD_LIBRARY_PATH</code> / <code>DYLD_LIBRARY_PATH</code> is not required in this setup. TDK also looks up <code>libflexiv_rdk</code> next to itself (<code>$ORIGIN</code> / <code>@loader_path</code>).</p>
+<p>If the loader still cannot find <code>libflexiv_tdk</code> or <code>libflexiv_rdk</code>, rebuild the examples with <code>-DCMAKE_PREFIX_PATH</code> pointing at the <strong>same</strong> prefix used to install TDK and RDK (do not install into the source <code>lib/</code> folder). As a fallback:</p>
+<pre><code class="language-bash"># Linux
+LD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+
+# macOS
+DYLD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+</code></pre>
+<p>The install <code>lib</code> directory must contain both <code>libflexiv_tdk</code> and <code>libflexiv_rdk</code> (<code>.so</code> on Linux, <code>.dylib</code> on macOS).</p>
 <p>To allow a regular user to create high-priority (real-time) threads without <code>sudo</code>, configure system to apply real-time and nice priority limits (only need to set it once):</p>
 <pre><code class="language-bash">echo &quot;${USER}    -   rtprio    99&quot; | sudo tee -a /etc/security/limits.conf
 echo &quot;${USER}    -   nice     -20&quot; | sudo tee -a /etc/security/limits.conf

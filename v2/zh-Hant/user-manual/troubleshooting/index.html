@@ -974,7 +974,7 @@
 </ul>
 <h2 id="_3">執行時問題<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>找不到共享函式庫</strong>：執行二進位檔案前設定 <code>LD_LIBRARY_PATH=~/tdk_install/lib</code>。</li>
+<li><strong>找不到共享函式庫</strong>：範例已將安裝目錄的 <code>lib</code> 寫入 rpath。請用安裝 TDK 和 RDK 時同一個前綴重新編譯（<code>-DCMAKE_PREFIX_PATH</code>），不要安裝到原始碼的 <code>lib/</code> 目錄。備用：Linux 設定 <code>LD_LIBRARY_PATH=~/tdk_install/lib</code>，macOS 設定 <code>DYLD_LIBRARY_PATH=~/tdk_install/lib</code>。</li>
 <li><strong>即時優先級權限問題</strong>：在 <code>/etc/security/limits.conf</code> 中為你的使用者新增 <code>rtprio</code> 和 <code>nice</code> 配置。</li>
 </ul>
 <h2 id="wan">WAN 遙操作<a class="headerlink" href="#wan" title="Permanent link">&para;</a></h2>

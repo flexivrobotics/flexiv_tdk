@@ -1017,9 +1017,19 @@ cmake .. -DCMAKE_PREFIX_PATH=~/tdk_install
 cmake --build . --config Release -j 4
 </code></pre>
 <h2 id="6">6) 執行範例<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<p>CMake 會在連結時把安裝目錄的 <code>lib</code> 寫入範例的 rpath，因此 Linux 和 macOS 都可以直接執行：</p>
 <pre><code class="language-bash">cd flexiv_tdk/example/build
-sudo ./&lt;program_name&gt; [arguments]
+./&lt;program_name&gt; [arguments]
 </code></pre>
+<p>此配置下不需要設定 <code>LD_LIBRARY_PATH</code> / <code>DYLD_LIBRARY_PATH</code>。TDK 會在自身所在目錄查找 <code>libflexiv_rdk</code>（<code>$ORIGIN</code> / <code>@loader_path</code>）。</p>
+<p>如果動態載入器仍然找不到 <code>libflexiv_tdk</code> 或 <code>libflexiv_rdk</code>，請用安裝 TDK 和 RDK 時<strong>同一個</strong>前綴重新編譯範例（<code>-DCMAKE_PREFIX_PATH</code>），不要安裝到原始碼的 <code>lib/</code> 目錄。備用方式：</p>
+<pre><code class="language-bash"># Linux
+LD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+
+# macOS
+DYLD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+</code></pre>
+<p>安裝目錄的 <code>lib</code> 中必須同時包含 <code>libflexiv_tdk</code> 和 <code>libflexiv_rdk</code>（Linux 為 <code>.so</code>，macOS 為 <code>.dylib</code>）。</p>
 <p>為允許一般使用者在不使用 <code>sudo</code> 的情況下建立高優先級（即時）執行緒，請配置系統套用即時和 nice 優先級限制（只需設定一次）：</p>
 <pre><code class="language-bash">echo &quot;${USER}    -   rtprio    99&quot; | sudo tee -a /etc/security/limits.conf
 echo &quot;${USER}    -   nice     -20&quot; | sudo tee -a /etc/security/limits.conf

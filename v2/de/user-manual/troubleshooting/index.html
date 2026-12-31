@@ -974,7 +974,7 @@
 </ul>
 <h2 id="laufzeitprobleme">Laufzeitprobleme<a class="headerlink" href="#laufzeitprobleme" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Shared Library nicht gefunden</strong>: Setzen Sie <code>LD_LIBRARY_PATH=~/tdk_install/lib</code>, bevor Sie Binärdateien ausführen.</li>
+<li><strong>Shared Library nicht gefunden</strong>: Die Beispiele enthalten bereits einen rpath auf das Installationsverzeichnis <code>lib</code>. Bauen Sie mit <code>-DCMAKE_PREFIX_PATH</code> auf dasselbe Präfix neu, das für TDK und RDK verwendet wurde (nicht ins Quellverzeichnis <code>lib/</code> installieren). Fallback: <code>LD_LIBRARY_PATH=~/tdk_install/lib</code> unter Linux bzw. <code>DYLD_LIBRARY_PATH=~/tdk_install/lib</code> unter macOS.</li>
 <li><strong>Berechtigungsprobleme mit Echtzeitprioritäten</strong>: Fügen Sie Ihren Benutzer in <code>/etc/security/limits.conf</code> für <code>rtprio</code> und <code>nice</code> hinzu.</li>
 </ul>
 <h2 id="wan-teleoperation">WAN-Teleoperation<a class="headerlink" href="#wan-teleoperation" title="Permanent link">&para;</a></h2>

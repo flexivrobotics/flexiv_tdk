@@ -974,7 +974,7 @@
 </ul>
 <h2 id="runtime-issues">Runtime Issues<a class="headerlink" href="#runtime-issues" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>Shared library not found</strong>: Set <code>LD_LIBRARY_PATH=~/tdk_install/lib</code> before running binaries.</li>
+<li><strong>Shared library not found</strong>: Examples already embed rpath to the install <code>lib</code> directory. Rebuild with <code>-DCMAKE_PREFIX_PATH</code> pointing at the same prefix used to install TDK and RDK (do not install into the source <code>lib/</code> folder). Fallback: <code>LD_LIBRARY_PATH=~/tdk_install/lib</code> on Linux, or <code>DYLD_LIBRARY_PATH=~/tdk_install/lib</code> on macOS.</li>
 <li><strong>Permission issues with real-time priorities</strong>: Add your user to <code>/etc/security/limits.conf</code> for <code>rtprio</code> and <code>nice</code>.</li>
 </ul>
 <h2 id="wan-teleoperation">WAN Teleoperation<a class="headerlink" href="#wan-teleoperation" title="Permanent link">&para;</a></h2>

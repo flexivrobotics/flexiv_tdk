@@ -1017,9 +1017,19 @@ cmake .. -DCMAKE_PREFIX_PATH=~/tdk_install
 cmake --build . --config Release -j 4
 </code></pre>
 <h2 id="6">6) サンプルの実行<a class="headerlink" href="#6" title="Permanent link">&para;</a></h2>
+<p>CMake はリンク時にインストール先の <code>lib</code> をサンプルの rpath に書き込むため、Linux と macOS ではバイナリを直接実行できます。</p>
 <pre><code class="language-bash">cd flexiv_tdk/example/build
-sudo ./&lt;program_name&gt; [arguments]
+./&lt;program_name&gt; [arguments]
 </code></pre>
+<p>この構成では <code>LD_LIBRARY_PATH</code> / <code>DYLD_LIBRARY_PATH</code> は不要です。TDK は自身と同じディレクトリから <code>libflexiv_rdk</code> を探します（<code>$ORIGIN</code> / <code>@loader_path</code>）。</p>
+<p>ローダーが <code>libflexiv_tdk</code> または <code>libflexiv_rdk</code> を見つけられない場合は、TDK と RDK のインストールに使った<strong>同じ</strong>プレフィックスでサンプルを再ビルドしてください（<code>-DCMAKE_PREFIX_PATH</code>）。ソースの <code>lib/</code> にはインストールしないでください。回避策：</p>
+<pre><code class="language-bash"># Linux
+LD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+
+# macOS
+DYLD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]
+</code></pre>
+<p>インストール先の <code>lib</code> には <code>libflexiv_tdk</code> と <code>libflexiv_rdk</code> の両方が必要です（Linux は <code>.so</code>、macOS は <code>.dylib</code>）。</p>
 <p>一般ユーザーが <code>sudo</code> なしで高優先度（リアルタイム）スレッドを作成できるように、システムにリアルタイムおよび nice 優先度の制限を設定します（一度だけ設定すればOKです）：</p>
 <pre><code class="language-bash">echo &quot;${USER}    -   rtprio    99&quot; | sudo tee -a /etc/security/limits.conf
 echo &quot;${USER}    -   nice     -20&quot; | sudo tee -a /etc/security/limits.conf

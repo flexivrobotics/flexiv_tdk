@@ -974,7 +974,7 @@
 </ul>
 <h2 id="_3">実行時の問題<a class="headerlink" href="#_3" title="Permanent link">&para;</a></h2>
 <ul>
-<li><strong>共有ライブラリが見つからない</strong>：バイナリを実行する前に <code>LD_LIBRARY_PATH=~/tdk_install/lib</code> を設定してください。</li>
+<li><strong>共有ライブラリが見つからない</strong>：サンプルはインストール先の <code>lib</code> を rpath に埋め込んでいます。TDK と RDK のインストールに使った同じプレフィックスで再ビルドしてください（<code>-DCMAKE_PREFIX_PATH</code>）。ソースの <code>lib/</code> にはインストールしないでください。回避策：Linux では <code>LD_LIBRARY_PATH=~/tdk_install/lib</code>、macOS では <code>DYLD_LIBRARY_PATH=~/tdk_install/lib</code>。</li>
 <li><strong>リアルタイム優先度の権限問題</strong>：<code>/etc/security/limits.conf</code> にユーザーの <code>rtprio</code> と <code>nice</code> の設定を追加してください。</li>
 </ul>
 <h2 id="wan">WAN 遠隔操作<a class="headerlink" href="#wan" title="Permanent link">&para;</a></h2>

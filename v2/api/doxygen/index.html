@@ -93,14 +93,14 @@ $(function() {
 <p><a href="https://www.youtube.com/watch?v=H0e9FSZIa14" target="_blank"><img src="https://img.youtube.com/vi/H0e9FSZIa14/hqdefault.jpg" alt="TDK Demo 1" width="350" style="margin-right:10px;" class="inline"/> </a> <a href="https://www.youtube.com/watch?v=udkddqxth5Q" target="_blank"><img src="https://img.youtube.com/vi/udkddqxth5Q/hqdefault.jpg" alt="TDK Demo 2" width="350" class="inline"/> </a> </p>
 <hr  />
 <h1>References</h1>
-<p><a href="https://flexivrobotics.github.io/flexiv_tdk/">Flexiv TDK Page</a> is the main reference. It contains important information including user manual and API documentation. The instructions below serve as a quick reference, and you can find the full documentation at <a href="https://flexivrobotics.github.io/flexiv_tdk/user-manual/overview/">Flexiv TDK Manual</a>.</p>
+<p><a href="https://flexivrobotics.github.io/flexiv_tdk/v2/">Flexiv TDK Page</a> is the main reference for this line. The site opens on v2, and the header can switch to <a href="https://flexivrobotics.github.io/flexiv_tdk/v1/">v1</a>. The instructions below serve as a quick reference, and you can find the full documentation at <a href="https://flexivrobotics.github.io/flexiv_tdk/v2/user-manual/overview/">Flexiv TDK Manual</a>.</p>
 <hr  />
 <h1>✅ Compatibility</h1>
 <table class="markdownTable">
 <tr class="markdownTableHead">
 <th class="markdownTableHeadNone">OS  </th><th class="markdownTableHeadNone">Processor  </th><th class="markdownTableHeadNone">Languages  </th><th class="markdownTableHeadNone">Compiler Requirements  </th><th class="markdownTableHeadNone">Python Versions  </th></tr>
 <tr class="markdownTableRowOdd">
-<td class="markdownTableBodyNone">Ubuntu 22.04+  </td><td class="markdownTableBodyNone">x86_64, aarch64  </td><td class="markdownTableBodyNone">C++, Python  </td><td class="markdownTableBodyNone">GCC ≥ 9.4, CMake ≥ 3.16.3  </td><td class="markdownTableBodyNone">3.8, 3.10, 3.12  </td></tr>
+<td class="markdownTableBodyNone">Ubuntu 22.04+  </td><td class="markdownTableBodyNone">x86_64, aarch64  </td><td class="markdownTableBodyNone">C++, Python  </td><td class="markdownTableBodyNone">GCC ≥ 9.4, CMake ≥ 3.16.3  </td><td class="markdownTableBodyNone">3.10, 3.12, 3.14  </td></tr>
 </table>
 <p>&gt;💡 Need support for other platforms? <a href="https://www.flexiv.com/contact">Contact Flexiv</a>.</p>
 <hr  />
@@ -180,12 +180,8 @@ flexivtdk.__version__
 <div class="line">LD_LIBRARY_PATH=~/tdk_install/lib ./&lt;program_name&gt; [arguments]</div>
 </div><!-- fragment --><p> <span class="tt">LD_LIBRARY_PATH</span> is used to specify where the shared libraries of the dependencies are installed.</p>
 <p>Check each example’s source code for usage details.</p>
-<h1>📚 Generate API Documentation</h1>
-<p>The complete and detailed API documentation of the latest release can be found at <a href="https://flexivrobotics.github.io/flexiv_tdk/api/doxygen/index.html">API Reference</a>. The API documentation of a previous release can be generated manually using Doxygen. For example, on Linux: </p><div class="fragment"><div class="line">sudo apt install doxygen-latex graphviz</div>
-<div class="line">cd flexiv_tdk</div>
-<div class="line">git checkout &lt;tag_name&gt;</div>
-<div class="line">doxygen docs/doxygen/Doxyfile.in</div>
-</div><!-- fragment --><p>Open flexiv_tdk/docs/api/doxygen/index.html in your browser. </p>
+<h1>📚 API Documentation</h1>
+<p>The v2 C++ API documentation is at <a href="https://flexivrobotics.github.io/flexiv_tdk/v2/api/">API Reference</a>. Use the version dropdown on that page to switch between v2 releases. The latest v2 release is at <a href="https://flexivrobotics.github.io/flexiv_tdk/v2/api/doxygen/index.html">Doxygen API (latest)</a>. v1 documentation is published separately at <a href="https://flexivrobotics.github.io/flexiv_tdk/v1/">v1</a>. </p>
 </div></div><!-- PageDoc -->
 <a href="doxygen_crawl.html"></a>
 </div><!-- contents -->
