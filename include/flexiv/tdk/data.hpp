@@ -37,11 +37,9 @@ constexpr size_t kMaxRobotPairsNum = 2;
 /**
  * @struct NetworkCfgStd
  * @brief TCP Server and Client Configuration TDK Standard Edition.
- * In TDK standard edition, there are one robot + one edge device on each side of the
- * teleoperation. One edge device needs to function as a TCP server while the other device functions
- * as a TCP client. It does not matter which side is configured as TCP server or client. However,
- * while the edge device for TCP client doesn't need any additional configuration other than
- * connecting to the Internet, the TCP server needs to complete the following additional steps:
+ * All robot pairs in a Standard WAN instance share one TCP session between two edge devices.
+ * Either edge device can be the TCP server; the other is the client. The client only needs an
+ * Internet connection. Configure the TCP server as follows:
  *
  * 1. In the settings of the network router that the edge device for TCP server is connected to,
  * enable NAT (network address translation). This is usually enabled by default on modern routers.

@@ -35,7 +35,8 @@ class TDK_API TransparentCartesianTeleopWAN
 public:
     /**
      * @brief [Blocking] Create an instance of the control interface using TDK Standard Edition
-     * TCP peer-to-peer networking.
+     * TCP peer-to-peer networking. All robot pairs in this instance share one TCP session;
+     * each pair and joint group uses its own topics.
      * @param[in] robot_pairs_sn Serial number of all leader-follower pairs to run teleoperation on.
      * Each pair in the vector represents a pair of bilaterally teleoperated robots.
      * @param[in] role The role in transparent teleoperation over WAN.
