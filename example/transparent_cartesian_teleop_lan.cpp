@@ -40,7 +40,7 @@ const std::vector<double> kHomeJntPos = {0 * M_PI / 180.0, -40 * M_PI / 180.0, 0
 
 /** Maximum contact wrench for soft contact */
 const std::array<double, flexiv::tdk::kCartDoF> kDefaultMaxContactWrench
-    = {5.0, 5.0, 5.0, 40.0, 40.0, 40.0};
+    = {50.0, 50.0, 50.0, 40.0, 40.0, 40.0};
 
 /** Robot pair index used by this example */
 constexpr unsigned int kIdx = 0;
